@@ -36,5 +36,22 @@
 .courier-shell header select {font:inherit;color:inherit;background:var(--surface-secondary);border:1px solid var(--separator);border-radius:.75rem;padding:.5rem;min-height:2.75rem}
 .courier-shell nav, .courier-shell footer {flex-wrap:wrap}
 .courier-shell nav a, .courier-shell footer button {flex-basis:max-content}
+.courier-shell .courier-toolbar {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  margin-top: auto;
+  padding: .5rem 0 max(.5rem, env(safe-area-inset-bottom));
+  display: grid;
+  gap: .5rem;
+  background: var(--background);
+}
+.courier-shell .courier-toolbar .primary {margin-top: 0}
+.courier-shell:has(:focus-visible) .courier-toolbar:not(:focus-within) {
+  position: static;
+}
+@media (max-height: 32rem) {
+  .courier-shell .courier-toolbar {position: static}
+}
 .courier-connection {padding:1rem;border:1px solid var(--separator);border-radius:var(--radius)}
 .courier-connection p {margin:0 0 .5rem}

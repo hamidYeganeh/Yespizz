@@ -207,9 +207,9 @@ export default function CourierApp(){
     {error&&<p id="courier-action-error" role="alert">{t(error)}{error === "Invalid or expired code." && <> {t("Ask your restaurant for a new shift code.")}</>}</p>}
     {connectionLost && <section className="courier-connection">
       <p role="status">{t("Connection unavailable.")} {t("Trying to reconnect…")}</p>
-      <button type="button" onClick={() => void refresh()}>{t("Try again")}</button>
+      <button type="button" onClick={() => void refresh(true)}>{t("Try again")}</button>
     </section>}
-    {loading?<p role="status">{t("Loading shift…")}</p>:!jobs?<form onSubmit={e=>{e.preventDefault();void act("login");}}><span className="courier-icon"><Package/></span><h1>{t("Start your shift")}</h1><label>{t("Restaurant shift code")}<input required autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} aria-invalid={error === "Invalid or expired code."} aria-describedby={error === "Invalid or expired code." ? "courier-action-error" : undefined} value={code} onChange={e=>{setCode(e.target.value);if(error === "Invalid or expired code.")setError("");}}/></label><button className="primary" disabled={busy}>{t("Activate shift")}</button></form>:<>
+    {loading?<p role="status">{t("Loading shift…")}</p>:!jobs?(connectionLost ? null : <form onSubmit={e=>{e.preventDefault();void act("login");}}><span className="courier-icon"><Package/></span><h1>{t("Start your shift")}</h1><label>{t("Restaurant shift code")}<input required autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} aria-invalid={error === "Invalid or expired code."} aria-describedby={error === "Invalid or expired code." ? "courier-action-error" : undefined} value={code} onChange={e=>{setCode(e.target.value);if(error === "Invalid or expired code.")setError("");}}/></label><button className="primary" disabled={busy}>{t("Activate shift")}</button></form>):<>
     <section className="courier-summary"><ProgressRing value={jobs.length} total={3}/><div><small>{t("Active shift")}</small><h1>{route?t("Current route"):t("Active delivery")}</h1></div></section>
     {!job?<article className="courier-empty"><span className="courier-icon"><Package/></span><h2>{t("No assigned deliveries")}</h2><p>{t("New orders will appear here when your restaurant dispatches them.")}</p></article>:route?<section>{jobs.map((o,i)=><button className="courier-stop" key={o.reference} onClick={()=>{select(o.reference);setLocationStatus("");setRoute(false);}}><b>{i+1}</b><span>{o.address.line}<small>{o.stage==="ready"?t("Awaiting pickup"):t("Out for delivery")}</small></span></button>)}</section>:<>
     <article>
@@ -226,9 +226,6 @@ export default function CourierApp(){
         <a href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}`} target="_blank" rel="noreferrer"><Navigation/>{t("Navigate")}</a>
         {job.phone && <a href={"tel:" + job.phone}><Phone/>{t("Call")}</a>}
       </nav>}
-      <button disabled={busy} className="primary" onClick={() => void act(job.stage === "ready" ? "pickup" : "deliver", job.reference)}>
-        {job.stage === "ready" ? t("Confirm pickup") : t("Confirm delivery")}
-      </button>
     </article>
     {point && job.stage === "out_for_delivery" && <details key={job.reference}
       onToggle={event => setMapReference(event.currentTarget.open ? job.reference : undefined)}>
@@ -254,6 +251,12 @@ export default function CourierApp(){
         {Date.now() - Date.parse(job.locationUpdatedAt) > 120_000 && <> · {t("This location is out of date.")}</>}
       </p>}
     </section>}
-    <footer className="courier-tabs"><button aria-pressed={!route} onClick={()=>setRoute(false)}><Package/>{t("Delivery")}</button><button aria-label={t("Current route")} aria-pressed={route} onClick={()=>{setMapReference(undefined);setRoute(true);}}><Route/>{t("Current route")}</button></footer></>}
+    <div className="courier-toolbar">
+      {job && !route && <button disabled={busy || connectionLost} className="primary"
+        onClick={() => void act(job.stage === "ready" ? "pickup" : "deliver", job.reference)}>
+        {job.stage === "ready" ? t("Confirm pickup") : t("Confirm delivery")}
+      </button>}
+      <footer className="courier-tabs"><button aria-pressed={!route} onClick={()=>setRoute(false)}><Package/>{t("Delivery")}</button><button aria-label={t("Current route")} aria-pressed={route} onClick={()=>{setMapReference(undefined);setRoute(true);}}><Route/>{t("Current route")}</button></footer>
+    </div></>}
   </main>;
 }

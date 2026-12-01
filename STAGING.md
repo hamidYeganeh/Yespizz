@@ -4,6 +4,8 @@ For local HTTP regression testing, run the demo launcher with fresh databases, t
 
 The CI command `node scripts/demo.mjs --verify --verify-built --verify-restore` also backs up the completed test run, restores it into a separate directory and checks the relationship between the customer account, paid order and resolved support ticket in the restored databases.
 
+For manual browser review after building all five services and writing the release commit to `.release-id`, run `node scripts/demo.mjs --serve-built`. This uses temporary SQLite databases, simulated payment and loopback listeners. Use the generated credentials file for the four roles and stop the launcher when the review is finished.
+
 Run the four Next.js apps and NestJS on the same persistent host. Use separate Vercel front-door projects for staging so existing domains can keep serving their current deployments. Each staging project needs a catch-all external rewrite from `/:path*` to the corresponding host HTTPS origin followed by `/:path*`. Route customer, admin, restaurant and courier traffic to ports 7031, 7032, 7033 and 7034 through the host reverse proxy. Keep NestJS on loopback port 7038. Disable proxy buffering on the restaurant order stream.
 
 Generate each front-door project's `vercel.json` with `node scripts/vercel-front-door.mjs <workspace> <host-https-origin> <public-vercel-https-origin>`. The generator prints the configuration and does not deploy it. Use the matching upstream for each workspace. The upstream hostname must differ from the public Vercel hostname to avoid redirecting proxy traffic back to the front door.

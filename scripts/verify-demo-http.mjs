@@ -33,7 +33,9 @@ function client(name) {
       const pair = header.split(";")[0];
       cookies.set(pair.split("=")[0], pair);
     }
-    return accept === "text/event-stream" ? response : response.json();
+    if (accept === "text/event-stream") return response;
+    if (accept === "text/html") return response.text();
+    return response.json();
   };
 }
 
@@ -72,6 +74,11 @@ assert.deepEqual((await customer(cartPath)).value, newerCart);
 assert.deepEqual(await customer(cartPath, "PATCH", { clearIfUnchanged: newerCart }), { cleared: true });
 assert.equal(await customer(cartPath), null);
 await login(restaurant, business, config.restaurants[0].email);
+await login(admin, "/api/v1/admin", config.adminEmail);
+for (const panel of [admin, restaurant]) {
+  const html = await panel("/dashboard/commerce", "GET", undefined, "text/html");
+  assert.match(html, /<h2[^>]*>Active orders<\/h2>/);
+}
 const reference = "FIT" + randomUUID();
 const basket = {
   owner: "yespizz", address: { line: "Test 1", city: "Vienna", postalCode: "1010" },
@@ -93,7 +100,6 @@ const attempts = await Promise.all([
 assert.ok(attempts.every(order => order.reference === reference && order.total === quote.total));
 assert.equal((await customer(application + "/orders")).filter(order => order.reference === reference).length, 1);
 assert.equal((await customer(application + orderPath + "/payment-status", "POST", {})).paymentStatus, "pending");
-await login(admin, "/api/v1/admin", config.adminEmail);
 assert.equal((await admin("/api/v1/admin" + orderPath)).receipt, null);
 assert.ok(!(await restaurant(business + "/orders")).some(order => order.reference === reference));
 await customer(application + orderPath + "/payment", "POST", {});

@@ -88,6 +88,7 @@ function DeliveryZoneFields({ initial }: { initial: Row }) {
 const money = (cents: number) => new Intl.NumberFormat("en-AT", { style: "currency", currency: "EUR" }).format(cents / 100);
 const label = (value: string) => value.replaceAll("_", " ").replaceAll("-", " ");
 const navIcons = { orders: Inbox, restaurant: Store, restaurants: Store, records: Layers, support: MessagesSquare, transactions: Receipt, reports: ChartColumn, team: Users };
+const activeQueue = "Active orders";
 const queues = [
   { title: "Incoming", stages: ["received"], icon: Inbox },
   { title: "In kitchen", stages: ["accepted", "preparing"], icon: CookingPot },
@@ -96,6 +97,8 @@ const queues = [
 ];
 const activeStages = new Set(queues.flatMap(group => group.stages));
 const orderGerman: Record<string, string> = {
+  "Active orders": "Aktive Bestellungen",
+  "No active orders.": "Keine aktiven Bestellungen.",
   "Try again": "Erneut versuchen",
   "Loading restaurant settings…": "Restauranteinstellungen werden geladen …",
   "Enter closures as YYYY-MM-DD dates.": "Gib gültige Schließtage im Format JJJJ-MM-TT ein.",
@@ -237,7 +240,7 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
   const [orders, setOrders] = useState<StaffOrder[]>([]);
   const [ordersLoaded, setOrdersLoaded] = useState(false);
   const [ordersUnavailable, setOrdersUnavailable] = useState(false);
-  const [queue, setQueue] = useState("");
+  const [queue, setQueue] = useState(activeQueue);
   const [referenceQuery, setReferenceQuery] = useState("");
   const [foundOrder, setFoundOrder] = useState<StaffOrder | null>(null);
   const searchResultHeading = useRef<HTMLHeadingElement>(null);
@@ -250,15 +253,16 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
   const currentQueue = queues.find(group => group.title === queue);
   const visibleOrders = foundOrder
     ? [orders.find(order => order.reference === foundOrder.reference) ?? foundOrder]
-    : currentQueue ? orders
-      .filter(order => currentQueue.stages.includes(order.stage))
+    : currentQueue || queue === activeQueue ? orders
+      .filter(order => currentQueue ? currentQueue.stages.includes(order.stage) : activeStages.has(order.stage))
       .sort((first, second) => nextDeadline(first).localeCompare(nextDeadline(second)))
     : attentionOnly ? attentionOrders ?? [] : orders;
   const visibleQueueUnavailable = attentionOnly ? attentionUnavailable : ordersUnavailable;
   const visibleQueueLoaded = attentionOnly ? attentionOrders !== null : ordersLoaded;
   const emptyQueueMessage = !visibleQueueLoaded
     ? attentionOnly ? "Loading orders needing attention…" : "Loading orders…"
-    : attentionOnly ? "No orders need attention." : queue ? "No orders in this stage." : "No orders yet.";
+    : attentionOnly ? "No orders need attention." : queue === activeQueue ? "No active orders."
+      : queue ? "No orders in this stage." : "No orders yet.";
   const [venues, setVenues] = useState<{ owner: string; name: string; accepting: boolean }[]>([]);
   const [venueStatus, setVenueStatus] = useState<"loading" | "ready" | "error">("loading");
   const [venue, setVenue] = useState("");
@@ -552,7 +556,12 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
         <Button size="sm" variant="secondary" onPress={() => void loadOrders()}>{orderText("Try again")}</Button>
       </div>}
     {error && <p role="alert">{orderText(error)}</p>}{notice && <p role="status">{orderText(notice)}</p>}
-    {tab === "orders" && <div className="commerce-metrics">{queues.map(({title, stages, icon: Icon}) =>
+    {tab === "orders" && <div className="commerce-metrics"><Button variant="secondary" aria-pressed={queue === activeQueue} onPress={() => {
+      setAttentionOnly(false);
+      setFoundOrder(null);
+      setQueue(queue === activeQueue ? "" : activeQueue);
+    }}>{orderText(activeQueue)} <strong>{orders.filter(order => activeStages.has(order.stage)).length}</strong></Button>
+      {queues.map(({title, stages, icon: Icon}) =>
       <Button key={title} variant="secondary" aria-pressed={queue === title} onPress={() => {
         setAttentionOnly(false);
         setFoundOrder(null);

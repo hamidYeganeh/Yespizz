@@ -20,15 +20,18 @@ const ports = { application: 17331 + offset, admin: 17332 + offset, business: 17
 const urls = Object.fromEntries(Object.entries(ports).map(([app, port]) => [app, `http://${host}:${port}`]));
 const mobile = process.argv.includes("--mobile");
 const verify = process.argv.includes("--verify");
+const serveBuilt = process.argv.includes("--serve-built");
 const verifyBuilt = process.argv.includes("--verify-built");
+const built = serveBuilt || verifyBuilt;
 const verifyRestore = process.argv.includes("--verify-restore");
 if (verifyRestore && !verify) throw new Error("--verify-restore requires --verify.");
 if (verifyRestore && mobile) throw new Error("--verify-restore requires the loopback environment.");
 if (verifyBuilt && !verify) throw new Error("--verify-built requires --verify.");
-if (verifyBuilt && !existsSync(join(root, ".release-id"))) throw new Error("Build the release before verifying it.");
-const release = verifyBuilt ? readFileSync(join(root, ".release-id"), "utf8").trim() : "";
-if (verifyBuilt && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(release)) throw new Error("Build the release before verifying it.");
-if (verifyBuilt) {
+if (serveBuilt && (verify || mobile)) throw new Error("--serve-built is for manual review on loopback.");
+if (built && !existsSync(join(root, ".release-id"))) throw new Error("Build the release before launching it.");
+const release = built ? readFileSync(join(root, ".release-id"), "utf8").trim() : "";
+if (built && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(release)) throw new Error("Build the release before launching it.");
+if (built) {
   const required = ["application", "admin", "business", "courier"].map(app => join("apps", app, ".next", "BUILD_ID"));
   required.push(join("apps", "api", "dist", "main.js"));
   const missing = required.filter(path => !existsSync(join(root, path)));
@@ -51,9 +54,9 @@ const demoMailer = {
 if (Boolean(demoMailer.RESEND_API_KEY) !== Boolean(demoMailer.AUTH_EMAIL_FROM))
   throw Error("Configure both DEMO_RESEND_API_KEY and DEMO_AUTH_EMAIL_FROM for demo mail.");
 const env = {
-  NODE_ENV: mobile || verifyBuilt ? "production" : "development",
+  NODE_ENV: mobile || built ? "production" : "development",
   YESPIZZ_RUNNING_RELEASE: release,
-  YESPIZZ_VERIFY_BUILT: verifyBuilt ? "1" : "",
+  YESPIZZ_VERIFY_BUILT: built ? "1" : "",
   YESPIZZ_MOBILE_DEMO_ORIGIN: mobile ? publicUrls.application : "",
   YESPIZZ_LOCAL_DEMO: "1",
   NEXT_PUBLIC_YESPIZ_OFFLINE: "0",
@@ -88,7 +91,7 @@ process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
 function launch(app) {
   const bind = mobile && app !== "admin" ? "0.0.0.0" : host;
-  const args = app === "api" ? ["dist/main.js"] : [next, mobile || verifyBuilt ? "start" : "dev", "-H", bind, "-p", String(ports[app])];
+  const args = app === "api" ? ["dist/main.js"] : [next, mobile || built ? "start" : "dev", "-H", bind, "-p", String(ports[app])];
   const child = spawn(process.execPath, args, {
     cwd: join(root, "apps", app),
     env: { ...process.env, DEMO_RESEND_API_KEY: "", DEMO_AUTH_EMAIL_FROM: "",
@@ -196,12 +199,12 @@ try {
     password: await customer.password.hash(password),
   });
   await staffStore("admin");
-  if (verifyBuilt) launch("api");
+  if (built) launch("api");
   launch("application");
   await waitFor("application", "/api/v1/health");
   const restaurants = await seed();
   for (const app of ["api", "admin", "business", "courier"]) {
-    if (app !== "api" || !verifyBuilt) launch(app);
+    if (app !== "api" || !built) launch(app);
   }
   await Promise.all(Object.keys(ports).map((app) => waitFor(app)));
   const config = { urls: publicUrls, adminEmail, restaurants, customerEmail, otherCustomerEmail, password, release };
