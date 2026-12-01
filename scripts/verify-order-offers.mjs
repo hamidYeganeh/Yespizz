@@ -31,7 +31,7 @@ process.env.BUSINESS_DATABASE_PATH = join(directory, "business.sqlite");
 delete process.env.STRIPE_CONNECT_ENABLED;
 delete process.env.FCM_PRIVATE_KEY;
 delete process.env.APNS_PRIVATE_KEY;
-const { withCommerce, insertOrder, rankOffers, transition, saveOrder, findOrder, writeRecord, ordersNeedingAttention } =
+const { withCommerce, insertOrder, rankOffers, transition, saveOrder, findOrder, getRecord, writeRecord, ordersNeedingAttention } =
   await import("../packages/ui/src/commerce-store.ts");
 const { staffCommerce } = await import("../packages/ui/src/commerce-staff.ts");
 const { activateShift, endShift, handoff, jobs, plan, shiftCode, updateCourierLocation } =
@@ -302,12 +302,17 @@ try {
     assert.equal(url, "https://api.resend.com/emails");
     assert.equal(new Headers(options.headers).get("idempotency-key"), "receipt-payment");
     receipts.push(JSON.parse(options.body));
+    if (receipts.length === 1) return new Response(null, { status: 503 });
     return Response.json({ id: "email_fixture" });
   };
   try {
+    await assert.rejects(paymentEvent("checkout.session.async_payment_succeeded", payment), { status: 502 });
+    assert.equal(withCommerce(db => findOrder(db, "payment")).paymentStatus, "paid");
     await paymentEvent("checkout.session.async_payment_succeeded", payment);
     await paymentEvent("checkout.session.async_payment_succeeded", payment);
-    assert.equal(receipts.length, 1);
+    assert.equal(receipts.length, 2);
+    assert.deepEqual(receipts[0], receipts[1]);
+    assert.equal(getRecord("system", "order-receipts", "payment").providerMessageId, "email_fixture");
     assert.deepEqual(receipts[0].to, ["customer@example.invalid"]);
     assert.match(receipts[0].text, /Total: 17.00 EUR/);
     assert.match(receipts[0].text, /https:\/\/staging\.example\.invalid\/orders\/payment/);
@@ -425,6 +430,14 @@ try {
   await assert.rejects(handoff("beta", "other-rider", "stock", true), { status: 409 });
   assert.equal(withCommerce(db => findOrder(db, "stock")).events.filter(event => event.stage === "delivered").length, 1);
   assert.equal(withCommerce(db => findOrder(db, "stock")).stage, "delivered");
+  const receiptRecord = getRecord("system", "order-receipts", "payment");
+  writeRecord("system", "order-receipts", "stock", receiptRecord);
+  const adminOrder = await staffRequest(["orders", "stock"], "GET");
+  const restaurantOrder = await staffRequest(["orders", "stock"], "GET", undefined, "beta");
+  assert.deepEqual(adminOrder.receipt, { sentAt: receiptRecord.sentAt, providerMessageId: receiptRecord.providerMessageId });
+  assert.equal(Object.hasOwn(restaurantOrder, "receipt"), false);
+  const adminOrders = await staffRequest(["orders"], "GET");
+  assert.equal(adminOrders.some(order => Object.hasOwn(order, "receipt")), false);
   assert.deepEqual(jobs("beta", "rider"), []);
   await assert.rejects(updateCourierLocation(token, "stock", 48.2, 16.3), { status: 401 });
 

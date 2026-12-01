@@ -7,7 +7,7 @@ import { Inbox, CookingPot, Bike, PackageCheck, Store, Layers, MessagesSquare, R
 import type { PublicOrder, Stage } from "./commerce-store";
 
 type Row = Record<string, unknown> & { id: string };
-type StaffOrder = PublicOrder & { name: string; phone: string; courierId: string | null };
+type StaffOrder = PublicOrder & { name: string; phone: string; courierId: string | null; receipt?: { sentAt?: string; providerMessageId?: string } | null };
 type SalesReport = { from: string; through: string; daily: { day: string; orders: number; net: number; refunded: number }[] };
 type TeamMember = { id: string; name: string; email: string; role: string; active: number };
 const teamRoles = ["manager", "kitchen", "dispatch"];
@@ -138,6 +138,7 @@ const orderGerman: Record<string, string> = {
   "Search result": "Suchergebnis",
   "Orders needing attention": "Bestellungen mit Handlungsbedarf",
   "Show all": "Alle anzeigen",
+  "Receipt accepted by email provider": "Beleg vom E-Mail-Dienst angenommen",
   "Support for this order": "Hilfe zu dieser Bestellung",
   "ETA (minutes)": "Voraussichtliche Lieferzeit (Minuten)",
   "Reason for declining or cancelling": "Grund für Ablehnung oder Stornierung",
@@ -524,6 +525,11 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
           setSupportReference(order.reference);
           setTab("support");
         }}>{orderText("Support for this order")}</Button>}
+        {role === "admin" && foundOrder?.reference === order.reference && foundOrder.receipt?.sentAt && <p>
+          {orderText("Receipt accepted by email provider")}{" · "}
+          <time dateTime={foundOrder.receipt.sentAt}>{orderTimes[orderLanguage]!.format(new Date(foundOrder.receipt.sentAt))}</time>
+          {foundOrder.receipt.providerMessageId && <> · <code>{foundOrder.receipt.providerMessageId}</code></>}
+        </p>}
         <details><summary>{orderText("Order timeline")}</summary><ol>{order.events.map((event, index) =>
           <li key={index}><time dateTime={event.at}>{orderTimes[orderLanguage]!.format(new Date(event.at))}</time>{" · "}{orderText(event.stage, label(event.stage))}{event.reason && ` · ${event.reason}`}</li>
         )}</ol></details>

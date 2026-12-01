@@ -204,7 +204,11 @@ async function sendReceipt(order: Order) {
       text: `${lines}\n\nTotal: ${(order.total / 100).toFixed(2)} EUR\n${order.tax === undefined ? "" : `Included VAT: ${(order.tax / 100).toFixed(2)} EUR\n`}${link.href}` }),
   });
   if (!response.ok) throw new CommerceError(502, "The receipt email could not be sent.");
-  writeRecord("system", "order-receipts", order.reference, { sentAt: new Date().toISOString() });
+  const result = await response.json().catch(() => null);
+  writeRecord("system", "order-receipts", order.reference, {
+    sentAt: new Date().toISOString(),
+    ...(typeof result?.id === "string" && { providerMessageId: result.id }),
+  });
 }
 
 function applyRefund(refund: StripeRefund) {

@@ -143,7 +143,14 @@ export async function staffCommerce(request: Request, path: string[], owner?: st
     if (id) {
       const offer = action === "status" && method === "PATCH" && owner && withCommerce(db => hasOffer(db,id,owner));
       const order = staffOrder(id, offer ? undefined : owner);
-      if (!action && method === "GET") return staffOrderView(order, role);
+      if (!action && method === "GET") {
+        const view = staffOrderView(order, role);
+        if (!admin) return view;
+        const receipt = getRecord("system", "order-receipts", id);
+        return { ...view, receipt: receipt ? {
+          sentAt: receipt.sentAt, providerMessageId: receipt.providerMessageId,
+        } : null };
+      }
       if (action === "refunds" && method === "POST" && admin) {
         await jsonBody(request);
         if (!["delivered", "rejected", "cancelled"].includes(order.stage)) throw new CommerceError(409, "Cancel the order before refunding it.");
