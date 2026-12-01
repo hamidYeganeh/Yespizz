@@ -10,11 +10,11 @@ function client(name) {
   assert.equal(base.protocol, "http:");
   assert.equal(base.hostname, "127.0.0.1");
   const cookies = new Map();
-  return async (path, method = "GET", body) => {
+  return async (path, method = "GET", body, accept = "application/json") => {
     const response = await fetch(new URL(path, base), {
       method, redirect: "error", signal: AbortSignal.timeout(30_000),
       headers: {
-        origin: base.origin, "content-type": "application/json",
+        origin: base.origin, "content-type": "application/json", accept,
         cookie: [...cookies.values()].join("; "),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -24,7 +24,7 @@ function client(name) {
       const pair = header.split(";")[0];
       cookies.set(pair.split("=")[0], pair);
     }
-    return response.json();
+    return accept === "text/event-stream" ? response : response.json();
   };
 }
 
@@ -80,6 +80,23 @@ for (const endpoint of ["/tracking", "/receipt"]) {
   await assert.rejects(otherCustomer(application + orderPath + endpoint), /HTTP 404/);
 }
 
+
+const stream = await restaurant(business + "/orders/stream", "GET", undefined, "text/event-stream");
+assert.match(stream.headers.get("content-type") ?? "", /^text\/event-stream/);
+const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
+try {
+  let buffer = "";
+  while (!buffer.includes("event: heartbeat\ndata: {}\n\n")) {
+    const { value, done } = await reader.read();
+    assert.equal(done, false, "The restaurant stream ended before its heartbeat.");
+    buffer += value;
+  }
+  const initial = buffer.split("\n\n")[0];
+  assert.ok(initial.startsWith("data: "));
+  assert.ok(JSON.parse(initial.slice(6)).some(order => order.reference === reference));
+} finally {
+  await reader.cancel();
+}
 
 for (const stage of ["accepted", "ready"]) await restaurant(business + orderPath + "/status", "PATCH", { stage });
 const rider = { courier: "demo-rider" };
