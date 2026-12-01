@@ -16,6 +16,16 @@ on:
         description: Build a signed customer AAB with configured upload secrets
         type: boolean
         default: false
+      android_version_code:
+        description: Android version code for the signed customer AAB
+        type: string
+      android_version_name:
+        description: Android version name for the signed customer AAB
+        type: string
+      ios_build_number:
+        description: Build number for the iOS device build
+        type: string
+        default: "1"
 
 jobs:
   build:
@@ -96,12 +106,19 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         env:
           CAPACITOR_SERVER_URL: ${{ inputs.customer_origin }}
+          IOS_BUILD_NUMBER: ${{ inputs.ios_build_number }}
         run: |
           set -euo pipefail
           npm run ios:sync:connected -w application
+          if [[ ! "$IOS_BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Provide a positive integer iOS build number."
+            exit 1
+          fi
           derived_data="$RUNNER_TEMP/yespizz-ios"
-          xcodebuild -project apps/application/ios/App/App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$derived_data" CODE_SIGNING_ALLOWED=NO build
-          node scripts/check-native-package.mjs < "$derived_data/Build/Products/Release-iphoneos/App.app/capacitor.config.json"
+          xcodebuild -project apps/application/ios/App/App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$derived_data" CURRENT_PROJECT_VERSION="$IOS_BUILD_NUMBER" CODE_SIGNING_ALLOWED=NO build
+          bundle="$derived_data/Build/Products/Release-iphoneos/App.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$bundle/Info.plist")" = "$IOS_BUILD_NUMBER"
+          node scripts/check-native-package.mjs < "$bundle/capacitor.config.json"
 
   android-build:
     runs-on: ubuntu-latest
@@ -158,12 +175,16 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.signed_customer_bundle && matrix.app == 'application'
         working-directory: apps/application/android
         env:
+          YESPIZZ_ANDROID_VERSION_CODE: ${{ inputs.android_version_code }}
+          YESPIZZ_ANDROID_VERSION_NAME: ${{ inputs.android_version_name }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          : "${YESPIZZ_ANDROID_VERSION_CODE:?Set the Android version code}"
+          : "${YESPIZZ_ANDROID_VERSION_NAME:?Set the Android version name}"
           umask 077
           : "${ANDROID_KEYSTORE_BASE64:?Configure ANDROID_KEYSTORE_BASE64}"
           export ANDROID_KEYSTORE_PATH="$(mktemp "$RUNNER_TEMP/yespizz-upload.XXXXXX")"

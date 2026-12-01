@@ -65,3 +65,5 @@ During each host build, write the checked-out commit SHA followed by a newline t
 From a fresh checkout in a new release directory, run `sh deploy/prepare-release.sh`. It builds the connected web services and API and writes `.release-id` only after a successful build of the clean checkout. Switch the host's current release pointer only after this step passes.
 
 CI runs `node scripts/demo.mjs --verify --verify-built` after the staging build. This runs the production build output with fresh loopback-only demo databases and simulated payments. The staging preflight rejects the built-verification flag.
+
+For a signed customer AAB, supply `android_version_code` and `android_version_name` in the manual workflow. Choose a version code higher than the last one uploaded. Set `ios_build_number` to the intended device build number. CI compares it with the number embedded in the unsigned iOS app. Apple signing and TestFlight upload are performed separately.
