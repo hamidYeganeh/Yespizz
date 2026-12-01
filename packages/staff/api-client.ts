@@ -50,9 +50,11 @@ export async function apiFetch(
   if (upstream.protocol === "https:" && bypass) {
     headers.set("x-vercel-protection-bypass", bypass);
   }
+  const timeout = AbortSignal.timeout(10_000);
   return fetch(upstream, {
     ...init,
     headers,
+    signal: init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
     cache: "no-store",
     redirect: "manual",
   });

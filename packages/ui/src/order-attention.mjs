@@ -1,3 +1,6 @@
+export const paymentWaitMinutes = 30;
+export const restaurantWaitMinutes = 5;
+
 export const attentionCondition = `
   payment IN ('refund_pending', 'refund_failed')
   OR (stage='pending_payment' AND payment='pending' AND date<=?)
@@ -7,5 +10,5 @@ export const attentionCondition = `
 `;
 
 export function attentionCutoffs(now = Date.now()) {
-  return [30, 5].map(minutes => new Date(now - minutes * 60_000).toISOString());
+  return [paymentWaitMinutes, restaurantWaitMinutes].map(minutes => new Date(now - minutes * 60_000).toISOString());
 }

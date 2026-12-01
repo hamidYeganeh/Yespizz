@@ -10,14 +10,16 @@ const path = process.env.ORDER_DATABASE_PATH;
 if (!path || !isAbsolute(path)) throw new Error("Set ORDER_DATABASE_PATH to the persistent SQLite file.");
 const start = new Date(from).toISOString();
 const end = new Date(until).toISOString();
+const excludedReferences = [...new Set((process.env.PILOT_EXCLUDE_ORDER_REFERENCES ?? "").split(",").map(value => value.trim()).filter(Boolean))];
 const db = new DatabaseSync(path, { readOnly: true });
 try {
   db.exec("PRAGMA busy_timeout=5000");
   const counts = db.prepare(`
     WITH cohort AS (
-      SELECT stage, payment, events, data FROM commerce_orders WHERE date>=? AND date<?
+      SELECT stage, payment, sessionId, attempt, events, data FROM commerce_orders WHERE date>=? AND date<?
+        AND reference NOT IN (SELECT value FROM json_each(?))
     ), milestones AS (
-      SELECT stage, payment, data,
+      SELECT stage, payment, sessionId, attempt, data,
         (SELECT min(json_extract(value,'$.at')) FROM json_each(events)
          WHERE json_extract(value,'$.stage')='received') AS received,
         (SELECT min(json_extract(value,'$.at')) FROM json_each(events)
@@ -32,15 +34,22 @@ try {
       FROM milestones
     )
     SELECT count(*) AS created, count(received) AS paymentConfirmed,
+      count(CASE WHEN sessionId IS NOT NULL OR attempt > 0 OR received IS NOT NULL THEN 1 END) AS paymentStarted,
       count(accepted) AS accepted, count(CASE WHEN stage='delivered' THEN 1 END) AS delivered,
+      count(CASE WHEN stage='cancelled' THEN 1 END) AS cancelled,
+      count(CASE WHEN stage='rejected' THEN 1 END) AS rejected,
       count(CASE WHEN stage='delivered' AND originalDeliveryTarget IS NOT NULL AND completed IS NOT NULL THEN 1 END) AS deliveriesWithTarget,
       count(CASE WHEN stage='delivered' AND julianday(completed)<=originalDeliveryTarget THEN 1 END) AS deliveredByOriginalTarget,
       count(CASE WHEN payment IN ('refund_pending','refund_failed') THEN 1 END) AS refundsNeedingAttention,
-      round(avg((julianday(accepted)-julianday(received))*1440),2) AS meanMinutesToAccept
+      count(CASE WHEN accepted >= received THEN 1 END) AS acceptanceTimingSamples,
+      round(avg(CASE WHEN accepted >= received
+        THEN (julianday(accepted)-julianday(received))*1440 END),2) AS meanMinutesToAccept
     FROM deadlines
-  `).get(start, end);
+  `).get(start, end, JSON.stringify(excludedReferences));
   console.log(JSON.stringify({ from: start, until: end, ...counts,
+    excludedReferenceCount: excludedReferences.length,
     paymentConfirmationRate: counts.created ? counts.paymentConfirmed / counts.created : null,
+    paymentCompletionRate: counts.paymentStarted ? counts.paymentConfirmed / counts.paymentStarted : null,
     deliveryByOriginalTargetRate: counts.deliveriesWithTarget ? counts.deliveredByOriginalTarget / counts.deliveriesWithTarget : null,
   }, null, 2));
 } finally {

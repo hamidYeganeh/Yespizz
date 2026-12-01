@@ -5,6 +5,8 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button, Card, Input, TextArea } from "@heroui/react";
 import { Inbox, CookingPot, Bike, PackageCheck, Store, Layers, MessagesSquare, Receipt, ChartColumn, Users, Pizza, MapPin } from "lucide-react";
 import type { PublicOrder, Stage } from "./commerce-store";
+import { paymentWaitMinutes, restaurantWaitMinutes } from "./order-attention.mjs";
+import { orderDeliveryTime } from "./order-delivery-time";
 
 type Row = Record<string, unknown> & { id: string };
 type StaffOrder = PublicOrder & { name: string; phone: string; courierId: string | null; receipt?: { sentAt?: string; providerMessageId?: string } | null };
@@ -132,6 +134,15 @@ const orderGerman: Record<string, string> = {
   "Ready for pickup": "Abholbereit",
   "On the road": "Unterwegs",
   "Needs attention": "Handlungsbedarf",
+  "Choose next status": "Nächsten Status auswählen",
+  "Base item allergens": "Allergene des Grundprodukts",
+  "Allergen information unavailable": "Keine Allergenangaben verfügbar",
+  "Orders paused": "Bestellannahme pausiert",
+  "Pause orders": "Bestellannahme pausieren",
+  "Resume orders": "Bestellannahme fortsetzen",
+  "Loading restaurants…": "Restaurants werden geladen …",
+  "Could not load restaurants.": "Restaurants konnten nicht geladen werden.",
+  "No restaurants yet.": "Noch keine Restaurants vorhanden.",
   "Order number": "Bestellnummer",
   "Find order": "Bestellung suchen",
   "Clear search": "Suche zurücksetzen",
@@ -145,6 +156,7 @@ const orderGerman: Record<string, string> = {
   "Refund": "Rückerstatten",
   "Loading orders…": "Bestellungen werden geladen …",
   "Loading orders needing attention…": "Bestellungen mit Handlungsbedarf werden geladen …",
+  "Could not refresh orders needing attention.": "Bestellungen mit Handlungsbedarf konnten nicht aktualisiert werden.",
   "No orders need attention.": "Keine Bestellung erfordert eine Aktion.",
   "Orders could not be loaded. Retrying…": "Bestellungen konnten nicht geladen werden. Neuer Versuch …",
   "Refund failed": "Rückerstattung fehlgeschlagen",
@@ -173,7 +185,8 @@ const orderGerman: Record<string, string> = {
   "Order overview": "Bestellübersicht",
   "All orders": "Alle Bestellungen",
   "Placed": "Bestellt",
-  "Due": "Fällig",
+  "Accept by": "Annehmen bis",
+  "Delivery due": "Lieferung bis",
   "Overdue": "Überfällig",
   "Order details": "Bestelldetails",
   "Order timeline": "Bestellverlauf",
@@ -190,20 +203,25 @@ const orderTimes = Object.fromEntries(["en", "de"].map(language => [language, ne
   dateStyle: "short", timeStyle: "short", timeZone: "Europe/Vienna",
 })]));
 
-function deliveryDeadline(order: StaffOrder) {
-  return order.estimatedAt ?? order.scheduledAt ??
-    new Date(Date.parse(order.date) + order.etaMinutes * 60_000).toISOString();
+function acceptanceDeadline(order: StaffOrder) {
+  const receivedAt = order.events.reduce<string | undefined>((latest, event) =>
+    event.stage === "received" && (!latest || event.at > latest) ? event.at : latest, undefined) ?? order.date;
+  return new Date(Date.parse(receivedAt) + restaurantWaitMinutes * 60_000).toISOString();
+}
+
+function nextDeadline(order: StaffOrder) {
+  return order.stage === "received" && order.paymentStatus === "paid"
+    ? acceptanceDeadline(order) : orderDeliveryTime(order);
 }
 
 function orderAttention(order: StaffOrder) {
   const stalled = (at: string, minutes: number) => Date.now() - Date.parse(at) >= minutes * 60_000;
   if (order.paymentStatus === "refund_failed") return "Refund failed";
   if (order.paymentStatus === "refund_pending") return "Refund pending";
-  if (order.stage === "pending_payment" && order.paymentStatus === "pending" && stalled(order.date, 30)) {
+  if (order.stage === "pending_payment" && order.paymentStatus === "pending" && stalled(order.date, paymentWaitMinutes)) {
     return "Payment unconfirmed for at least 30 minutes";
   }
-  const receivedAt = order.events.find(event => event.stage === "received")?.at ?? order.date;
-  if (order.stage === "received" && order.paymentStatus === "paid" && stalled(receivedAt, 5)) {
+  if (order.stage === "received" && order.paymentStatus === "paid" && Date.parse(acceptanceDeadline(order)) <= Date.now()) {
     return "Waiting for restaurant for at least 5 minutes";
   }
   return null;
@@ -226,14 +244,21 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
   }, [foundOrder, tab]);
   const [attentionOnly, setAttentionOnly] = useState(false);
   const [attentionOrders, setAttentionOrders] = useState<StaffOrder[] | null>(null);
+  const [attentionUnavailable, setAttentionUnavailable] = useState(false);
   const currentQueue = queues.find(group => group.title === queue);
   const visibleOrders = foundOrder
     ? [orders.find(order => order.reference === foundOrder.reference) ?? foundOrder]
     : currentQueue ? orders
       .filter(order => currentQueue.stages.includes(order.stage))
-      .sort((first, second) => deliveryDeadline(first).localeCompare(deliveryDeadline(second)))
+      .sort((first, second) => nextDeadline(first).localeCompare(nextDeadline(second)))
     : attentionOnly ? attentionOrders ?? [] : orders;
-  const [venues, setVenues] = useState<{ owner: string; name: string }[]>([]);
+  const visibleQueueUnavailable = attentionOnly ? attentionUnavailable : ordersUnavailable;
+  const visibleQueueLoaded = attentionOnly ? attentionOrders !== null : ordersLoaded;
+  const emptyQueueMessage = !visibleQueueLoaded
+    ? attentionOnly ? "Loading orders needing attention…" : "Loading orders…"
+    : attentionOnly ? "No orders need attention." : queue ? "No orders in this stage." : "No orders yet.";
+  const [venues, setVenues] = useState<{ owner: string; name: string; accepting: boolean }[]>([]);
+  const [venueStatus, setVenueStatus] = useState<"loading" | "ready" | "error">("loading");
   const [venue, setVenue] = useState("");
   const [orderLanguage, setOrderLanguage] = useState<"en" | "de">("en");
   useEffect(() => {
@@ -281,13 +306,17 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
     const revision = orderRevision.current;
     try {
       const signal = AbortSignal.timeout(8000);
-      const [snapshot, attention] = await Promise.all([
+      const [snapshot, attention] = await Promise.allSettled([
         api<StaffOrder[]>("orders", "GET", undefined, signal),
         role === "admin" ? api<StaffOrder[]>("orders?attention=1", "GET", undefined, signal) : undefined,
       ]);
       if (revision !== orderRevision.current) return;
-      applyOrders(snapshot);
-      if (attention) setAttentionOrders(attention);
+      if (snapshot.status === "fulfilled") applyOrders(snapshot.value);
+      else setOrdersUnavailable(true);
+      if (role === "admin") {
+        setAttentionUnavailable(attention.status === "rejected");
+        if (attention.status === "fulfilled" && attention.value) setAttentionOrders(attention.value);
+      }
     } catch {
       if (revision === orderRevision.current) setOrdersUnavailable(true);
     }
@@ -298,8 +327,19 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
     setTickets(rows);
     setTicketsLoaded(true);
   }).catch(failure), [api]);
+  const loadVenues = useCallback(async () => {
+    setVenueStatus("loading");
+    try {
+      const snapshot = await api<typeof venues>("restaurants", "GET", undefined, AbortSignal.timeout(8000));
+      if (!Array.isArray(snapshot)) throw new Error("Invalid restaurant list");
+      setVenues(snapshot);
+      setVenueStatus("ready");
+    } catch {
+      setVenueStatus("error");
+    }
+  }, [api]);
   useEffect(() => {
-    if (role === "admin") api<typeof venues>("restaurants").then(setVenues).catch(failure);
+    if (role === "admin") void loadVenues();
     else if (!restricted) {
       const revision = intakeRevision.current;
       api<typeof blank | null>("restaurant").then(data => {
@@ -307,7 +347,7 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
       }).catch(failure);
       if (owner) api<{ enabled: boolean; ready: boolean }>("connect").then(setConnect).catch(failure);
     }
-  }, [api, role, owner, restricted]);
+  }, [api, role, owner, restricted, loadVenues]);
   useEffect(() => {
     if (tab !== "orders" || role !== "business" || restricted || busy) return;
     let active = true;
@@ -339,15 +379,17 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
       let stream: EventSource | null = null;
       let active = true;
       let live = false;
-      let polling = false;
+      let pollController: AbortController | null = null;
       let lastStreamEvent = 0;
       setOrderConnection("connecting");
       async function poll() {
-        if (!active || live || polling) return;
-        polling = true;
+        if (!active || live || pollController || !navigator.onLine) return;
+        const controller = new AbortController();
+        pollController = controller;
         const startedAt = orderRevision.current;
         try {
-          const snapshot = await api<StaffOrder[]>("orders", "GET", undefined, AbortSignal.timeout(8000));
+          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
+          const snapshot = await api<StaffOrder[]>("orders", "GET", undefined, signal);
           if (active && startedAt === orderRevision.current) {
             applyOrders(snapshot);
             setOrderConnection("polling");
@@ -358,11 +400,11 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
             setOrderConnection("unavailable");
           }
         } finally {
-          polling = false;
+          if (pollController === controller) pollController = null;
         }
       }
       function connect() {
-        if (typeof EventSource === "undefined") return;
+        if (!navigator.onLine || typeof EventSource === "undefined") return;
         stream?.close();
         const connection = new EventSource("/api/v1/business/orders/stream");
         stream = connection;
@@ -396,10 +438,24 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
         connect();
         void poll();
       }
+      function disconnect() {
+        pollController?.abort();
+        pollController = null;
+        stream?.close();
+        stream = null;
+        live = false;
+        orderRevision.current++;
+        setOrdersUnavailable(true);
+        setOrderConnection("unavailable");
+      }
       window.addEventListener("online", reconnect);
-      retryRestaurantOrders.current = poll;
-      connect();
-      void poll();
+      window.addEventListener("offline", disconnect);
+      retryRestaurantOrders.current = async () => {
+        if (!live) connect();
+        await poll();
+      };
+      if (navigator.onLine) reconnect();
+      else disconnect();
       const timer = setInterval(() => {
         if (stream && Date.now() - lastStreamEvent >= 15000) {
           live = false;
@@ -410,15 +466,32 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
       }, 10000);
       return () => {
         active = false;
+        pollController?.abort();
         retryRestaurantOrders.current = null;
         window.removeEventListener("online", reconnect);
+        window.removeEventListener("offline", disconnect);
         clearInterval(timer);
         stream?.close();
       };
     }
-    void loadOrders();
-    const timer = setInterval(loadOrders, 10000);
-    return () => clearInterval(timer);
+    const poll = () => {
+      if (navigator.onLine) void loadOrders();
+    };
+    const disconnect = () => {
+      orderRevision.current++;
+      setOrdersUnavailable(true);
+    };
+    if (navigator.onLine) poll();
+    else disconnect();
+    const timer = setInterval(poll, 10000);
+    window.addEventListener("online", poll);
+    window.addEventListener("offline", disconnect);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("online", poll);
+      window.removeEventListener("offline", disconnect);
+      orderRevision.current++;
+    };
   }, [api, applyOrders, loadOrders, tab, role]);
   useEffect(() => {
     if (tab === "records") void loadRows();
@@ -467,7 +540,7 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
       </div>}
       {staffRole !== "kitchen" && <a href="/dashboard/dispatch"><MapPin size={16}/> Delivery map</a>}</header>
     {tab === "orders" && role === "business" && orderConnection !== "live" && <p role="status" lang={orderLanguage === "de" ? "de-AT" : "en"}>
-      {orderConnection === "connecting" ? orderText("Connecting to orders…") : orderConnection === "polling" ? orderText("Orders refresh every 10 seconds while the live connection reconnects.") : orderText("Orders could not be refreshed. Showing the last loaded orders while retrying.")}
+      {orderConnection === "connecting" ? orderText("Connecting to orders…") : orderConnection === "polling" ? orderText("Orders refresh every 10 seconds while the live connection reconnects.") : orderText(ordersLoaded ? "Orders could not be refreshed. Showing the last loaded orders while retrying." : "Orders could not be loaded. Retrying…")}
     </p>}
     {tab === "orders" && role === "business" && orderConnection === "unavailable" &&
       <Button size="sm" variant="secondary" onPress={() => void retryRestaurantOrders.current?.()}>{orderText("Try again")}</Button>}
@@ -506,18 +579,21 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
       {foundOrder && <Button type="button" variant="ghost" onPress={() => { setFoundOrder(null); setReferenceQuery(""); }}>{orderText("Clear search")}</Button>}
     </form>}
     {tab === "orders" && <header><h2 ref={searchResultHeading} tabIndex={foundOrder ? -1 : undefined}>{foundOrder ? orderText("Search result") : attentionOnly ? orderText("Orders needing attention") : orderText(queue || "All orders")}</h2>{queue && !foundOrder && <Button size="sm" variant="ghost" onPress={() => setQueue("")}>{orderText("Show all")}</Button>}</header>}
-    {tab === "orders" && ((ordersLoaded || !ordersUnavailable || visibleOrders.length > 0) && (visibleOrders.length ? visibleOrders.map(order => <Card key={order.reference}><Card.Content>
+    {tab === "orders" && attentionOnly && !foundOrder && attentionUnavailable && <div role="alert">
+      {orderText("Could not refresh orders needing attention.")}{" "}<Button size="sm" variant="secondary" onPress={() => void loadOrders()}>{orderText("Try again")}</Button>
+    </div>}
+    {tab === "orders" && (visibleOrders.length ? visibleOrders.map(order => <Card key={order.reference}><Card.Content>
       <small className="commerce-ref">{order.reference}</small><h2>{order.owner === "yespizz" && order.stage === "received" ? orderText("Awaiting restaurant acceptance") : orderText(order.stage, label(order.stage))}</h2>
       <p>{money(order.total)} · {orderText(order.paymentStatus, label(order.paymentStatus))} · {[order.address.line, order.address.postalCode, order.address.city].filter(Boolean).join(", ")}</p>
       {role === "admin" && orderAttention(order) && <p><strong>{orderText(orderAttention(order) ?? "")}</strong></p>}
       <p>{orderText("Placed")} <time dateTime={order.date}>{orderTimes[orderLanguage]!.format(new Date(order.date))}</time>
-        {activeStages.has(order.stage) && <> · {orderText("Due")} <time dateTime={deliveryDeadline(order)}>{orderTimes[orderLanguage]!.format(new Date(deliveryDeadline(order)))}</time>
-          {Date.parse(deliveryDeadline(order)) < Date.now() && <> · {orderText("Overdue")}</>}</>}
+        {activeStages.has(order.stage) && <> · {orderText(order.stage === "received" && order.paymentStatus === "paid" ? "Accept by" : "Delivery due")} <time dateTime={nextDeadline(order)}>{orderTimes[orderLanguage]!.format(new Date(nextDeadline(order)))}</time>
+          {Date.parse(nextDeadline(order)) <= Date.now() && <> · {orderText("Overdue")}</>}</>}
       </p>
-      <Button size="sm" variant="secondary" aria-expanded={active === order.reference}
+      <Button id={`order-toggle-${order.reference}`} size="sm" variant="secondary" aria-expanded={active === order.reference}
         aria-controls={`order-details-${order.reference}`} aria-label={`${orderText("Order details")} · ${order.reference}`}
         onPress={() => { setSelectedStage(""); setActive(active === order.reference ? "" : order.reference); }}>{orderText("Order details")}</Button>
-      <div id={`order-details-${order.reference}`} hidden={active !== order.reference}>
+      <div id={`order-details-${order.reference}`} role="region" aria-labelledby={`order-toggle-${order.reference}`} hidden={active !== order.reference}>
       {active === order.reference && <>
         <p>{order.name} {order.phone}</p><p>{order.address.deliveryNotes}</p>
         {role === "admin" && <Button size="sm" variant="secondary" onPress={() => {
@@ -533,7 +609,10 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
         <details><summary>{orderText("Order timeline")}</summary><ol>{order.events.map((event, index) =>
           <li key={index}><time dateTime={event.at}>{orderTimes[orderLanguage]!.format(new Date(event.at))}</time>{" · "}{orderText(event.stage, label(event.stage))}{event.reason && ` · ${event.reason}`}</li>
         )}</ol></details>
-        <ul>{order.lines.map((line, index) => <li key={`${line.id}-${index}`}>{line.quantity} × {line.name}{line.size && ` · ${line.size}`}{line.toppings.length > 0 && ` · +${line.toppings.join(", ")}`}{line.removed.length > 0 && ` · −${line.removed.join(", ")}`}</li>)}</ul>
+        <ul>{order.lines.map((line, index) => <li key={`${line.id}-${index}`}>
+          {line.quantity} × {line.name}{line.size && ` · ${line.size}`}{line.toppings.length > 0 && ` · +${line.toppings.join(", ")}`}{line.removed.length > 0 && ` · −${line.removed.join(", ")}`}
+          <p>{line.baseAllergens?.length ? <>{orderText("Base item allergens")} · {line.baseAllergens.join(", ")}</> : orderText("Allergen information unavailable")}</p>
+        </li>)}</ul>
         {stagesFor(order.stage).length > 0 && <form onSubmit={event => {
           event.preventDefault(); const data = new FormData(event.currentTarget); const stage = data.get("stage");
           void run(async () => {
@@ -541,9 +620,12 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
             await loadOrders();
           });
         }}>
-          <label>{orderText("Status")} <select key={order.stage} name="stage" onChange={event => setSelectedStage(event.target.value)}>{stagesFor(order.stage).map(stage => <option value={stage} key={stage}>{orderText(stage, label(stage))}</option>)}</select></label>
+          <label>{orderText("Status")} <select key={order.stage} name="stage" required defaultValue="" onChange={event => setSelectedStage(event.target.value)}>
+            <option value="" disabled>{orderText("Choose next status")}</option>
+            {stagesFor(order.stage).map(stage => <option value={stage} key={stage}>{orderText(stage, label(stage))}</option>)}
+          </select></label>
           {order.stage === "received" && <label>{orderText("ETA (minutes)")}<Input name="eta" type="number" min={5} max={240} /></label>}
-          {stagesFor(order.stage).includes(selectedStage as Stage) && ["rejected", "cancelled"].includes(selectedStage) && <label>{orderText("Reason for declining or cancelling")}<Input name="reason" maxLength={500} /></label>}
+          {stagesFor(order.stage).includes(selectedStage as Stage) && ["rejected", "cancelled"].includes(selectedStage) && <label>{orderText("Reason for declining or cancelling")}<Input name="reason" maxLength={500} required /></label>}
           <Button type="submit" size="sm" isDisabled={busy}>{orderText("Update status")}</Button>
         </form>}
 
@@ -559,7 +641,7 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
           }}>{orderText("Refund")}</Button>}
       </>}
       </div>
-    </Card.Content></Card>) : <p className="commerce-empty" role="status"><Inbox size={24}/>{!ordersLoaded ? orderText("Loading orders…") : attentionOnly ? attentionOrders === null ? orderText("Loading orders needing attention…") : orderText("No orders need attention.") : queue ? orderText("No orders in this stage.") : orderText("No orders yet.")}</p>))}
+    </Card.Content></Card>) : !visibleQueueUnavailable && <p className="commerce-empty" role="status"><Inbox size={24}/>{orderText(emptyQueueMessage)}</p>)}
     {tab === "restaurant" && !settings && !error && <p role="status">{orderText("Loading restaurant settings…")}</p>}
     {tab === "restaurant" && settings && <Card><Card.Content><form onSubmit={event => {
       event.preventDefault();
@@ -593,7 +675,23 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
       <OpeningHoursFields key={JSON.stringify([settings.opening, settings.closedDates])} opening={settings.opening} closedDates={settings.closedDates} t={orderText} lang={orderLanguage === "de" ? "de-AT" : "en"}/>
       <Button type="submit" isDisabled={busy}>{orderText("Save restaurant settings")}</Button>
     </form></Card.Content></Card>}
-    {tab === "restaurants" && <div><a className="commerce-link" href="/dashboard/restaurants/new">Add restaurant</a><ul className="commerce-list">{venues.map(shop => <li key={shop.owner}>{shop.name}{" "}<Button size="sm" onPress={() => { setVenue(shop.owner); setTab("records"); }}>Manage records</Button>{" "}<Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void run(async () => { await api(`restaurants/${encodeURIComponent(shop.owner)}`, "PATCH", { accepting: false }); })}>Pause orders</Button></li>)}</ul></div>}
+    {tab === "restaurants" && <div><a className="commerce-link" href="/dashboard/restaurants/new">Add restaurant</a>
+      {venueStatus === "loading" && <p role="status">{orderText("Loading restaurants…")}</p>}
+      {venueStatus === "error" && <div role="alert">{orderText("Could not load restaurants.")}{" "}
+        <Button size="sm" variant="secondary" onPress={() => void loadVenues()}>{orderText("Try again")}</Button>
+      </div>}
+      {venueStatus === "ready" && !venues.length && <p role="status">{orderText("No restaurants yet.")}</p>}
+      <ul className="commerce-list">{venues.map(shop => {
+        const action = orderText(shop.accepting ? "Pause orders" : "Resume orders");
+        return <li key={shop.owner}>
+          <strong>{shop.name}</strong>{" "}<span role="status">{orderText(shop.accepting ? "Accepting orders" : "Orders paused")}</span>{" "}
+          <Button size="sm" onPress={() => { setVenue(shop.owner); setTab("records"); }}>Manage records</Button>{" "}
+          <Button size="sm" variant="secondary" isDisabled={busy || venueStatus !== "ready"} aria-label={`${action} · ${shop.name}`} onPress={() => void run(async () => {
+            const updated = await api<{ accepting: boolean }>(`restaurants/${encodeURIComponent(shop.owner)}`, "PATCH", { accepting: !shop.accepting });
+            setVenues(current => current.map(venue => venue.owner === shop.owner ? { ...venue, accepting: updated.accepting } : venue));
+          })}>{action}</Button>
+        </li>;
+      })}</ul></div>}
     {tab === "records" && <Card><Card.Content>
       {role === "admin" && <label>Restaurant <select value={venue} onChange={event => { setVenue(event.target.value); setEditor(""); }}><option value="">Global</option>{venues.map(shop => <option key={shop.owner} value={shop.owner}>{shop.name}</option>)}</select></label>}
       <label>Records <select value={collection} onChange={event => { chooseCollection(event.target.value); setEditId(""); setEditor(""); }}>{collections.filter(value => role === "admin" || value !== "team").map(value => <option key={value} value={value}>{label(value)}</option>)}</select></label>
@@ -606,14 +704,16 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
             await loadRows();
           })}>{row.available === false ? "Make available" : "Mark sold out"}</Button>
           {role === "admin" && !venue && <details>
-            <summary>Shared menu price and allergens</summary>
-            <form key={JSON.stringify([row.price, row.taxRate, row.allergens])} onSubmit={event => {
+            <summary>Shared menu details</summary>
+            <form key={JSON.stringify([row.name, row.image, row.price, row.taxRate, row.allergens])} onSubmit={event => {
               event.preventDefault();
               const fields = new FormData(event.currentTarget);
               const allergens = String(fields.get("allergens") ?? "").split("\n").map(value => value.trim()).filter(Boolean);
               const taxRate = String(fields.get("taxRate") ?? "").trim();
               void run(async () => {
                 await api(`menu-items/${encodeURIComponent(row.id)}`, "PATCH", {
+                  name: String(fields.get("name") ?? "").trim(),
+                  image: String(fields.get("image") ?? "").trim(),
                   allergens,
                   price: Math.round(Number(fields.get("price")) * 100),
                   taxRate: taxRate ? Math.round(Number(taxRate) * 100) : null,
@@ -621,6 +721,10 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
                 await loadRows();
               });
             }}>
+              <label>Product name<Input name="name" maxLength={120} required defaultValue={String(row.name ?? row.id)} /></label>
+              <label>Product image path<Input name="image" maxLength={300} defaultValue={typeof row.image === "string" ? row.image : ""}
+                aria-describedby={`product-image-help-${row.id}`} /></label>
+              <small id={`product-image-help-${row.id}`}>Use the path of an image shipped with the customer app, such as /menu/american.webp.</small>
               <label>Gross price (€)<Input name="price" type="number" min=".01" max={1000} step=".01" required
                 defaultValue={typeof row.price === "number" ? String(row.price / 100) : ""}/></label>
               <label>Included VAT rate (%)<Input name="taxRate" type="number" min={0} max={100} step=".01"

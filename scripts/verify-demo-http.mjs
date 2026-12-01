@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 
 if (!process.argv[2]) throw new Error("Usage: node scripts/verify-demo-http.mjs <demo.json>");
 const config = JSON.parse(await readFile(process.argv[2], "utf8"));
@@ -19,7 +20,15 @@ function client(name) {
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    assert.ok(response.ok, `${name} ${method} ${path} returned HTTP ${response.status}`);
+    if (!response.ok) {
+      const details = await response.json().catch(() => null);
+      throw Object.assign(new Error(`${name} ${method} ${path} returned HTTP ${response.status}`),
+        { status: response.status, code: details?.code, retryAfter: Number(response.headers.get("retry-after") ?? NaN) });
+    }
+    if (path === "/api/release" || path === "/api/v1/health") {
+      assert.match(response.headers.get("cache-control") ?? "", /(?:^|,)\s*no-store\s*(?:,|$)/i,
+        `${name} must serve the running release without caching`);
+    }
     for (const header of response.headers.getSetCookie()) {
       const pair = header.split(";")[0];
       cookies.set(pair.split("=")[0], pair);
@@ -46,6 +55,13 @@ if (config.release) {
 }
 const shops = await customer(application + "/restaurants");
 assert.ok(shops.some(shop => shop.demoPayment === true), "This runner requires demo payment mode.");
+const deliveryPreview = application + "/delivery/availability?postalCode=";
+const availableDelivery = await customer(deliveryPreview + "1010");
+assert.equal(availableDelivery.minimum, 0);
+assert.equal(availableDelivery.fee, 0);
+assert.equal(availableDelivery.etaMinutes, 30);
+assert.equal(availableDelivery.scheduledAt, null);
+assert.deepEqual(await customer(deliveryPreview + "9999"), { unavailable: true });
 await login(customer, application, config.customerEmail);
 await login(restaurant, business, config.restaurants[0].email);
 const reference = "FIT" + randomUUID();
@@ -58,6 +74,10 @@ const orderPath = "/orders/" + reference;
 const orderInput = {
   ...basket, reference, expectedTotal: quote.total, name: "Test Customer", email: config.customerEmail, phone: "+431234567",
 };
+await assert.rejects(customer(application + "/orders", "POST", { ...orderInput, expectedTotal: quote.total + 1 }),
+  { status: 409, code: "CHECKOUT_TOTAL_CHANGED" });
+assert.ok(!(await customer(application + "/orders")).some(order => order.reference === reference),
+  "A stale total must not create an order");
 const attempts = await Promise.all([
   customer(application + "/orders", "POST", orderInput),
   customer(application + "/orders", "POST", orderInput),
@@ -68,6 +88,10 @@ await customer(application + orderPath + "/payment", "POST", {});
 const paid = await customer(application + orderPath + "/tracking");
 assert.equal(paid.paymentStatus, "paid");
 assert.equal(paid.total, quote.total);
+assert.deepEqual(await customer(application + orderPath + "/payment", "POST", {}), { url: null });
+const paidAgain = await customer(application + orderPath + "/tracking");
+assert.deepEqual(paidAgain.events, paid.events);
+assert.equal(paidAgain.total, quote.total);
 const receipt = await customer(application + orderPath + "/receipt");
 assert.equal(receipt.reference, reference);
 assert.equal(receipt.total, quote.total);
@@ -98,7 +122,8 @@ try {
   await reader.cancel();
 }
 
-for (const stage of ["accepted", "ready"]) await restaurant(business + orderPath + "/status", "PATCH", { stage });
+await restaurant(business + orderPath + "/status", "PATCH", { stage: "accepted", etaMinutes: 42 });
+await restaurant(business + orderPath + "/status", "PATCH", { stage: "ready" });
 const rider = { courier: "demo-rider" };
 const { code } = await restaurant(business + "/courier-dispatch/code", "POST", rider);
 await courier("/api/courier", "POST", { action: "login", code });
@@ -116,11 +141,19 @@ assert.equal(restaurantOrder.reference, reference);
 assert.equal(restaurantOrder.stage, "ready");
 assert.equal(restaurantOrder.paymentStatus, "paid");
 assert.equal(restaurantOrder.total, quote.total);
+const locationUpdate = { action: "location", reference, lat: 48.21, lng: 16.37 };
+await assert.rejects(courier("/api/courier", "POST", locationUpdate), { status: 409 });
 await courier("/api/courier", "POST", { action: "pickup", reference });
-await courier("/api/courier", "POST", { action: "location", reference, lat: 48.21, lng: 16.37 });
+await courier("/api/courier", "POST", locationUpdate);
 const tracked = await customer(application + orderPath + "/tracking");
 const travelling = (await courier("/api/courier")).find(order => order.reference === reference);
 assert.equal(tracked.stage, "out_for_delivery");
+await login(admin, "/api/v1/admin", config.adminEmail);
+const adminOrderInTransit = await admin("/api/v1/admin" + orderPath);
+assert.ok(Number.isFinite(Date.parse(tracked.estimatedAt)));
+assert.equal(tracked.estimatedAt, restaurantOrder.estimatedAt);
+assert.equal(tracked.estimatedAt, adminOrderInTransit.estimatedAt);
+assert.equal(tracked.estimatedAt, travelling?.deliveryEstimate);
 assert.equal(tracked.courierLocation.routingAvailable, false);
 assert.ok(Number.isFinite(Date.parse(tracked.courierLocation.at)));
 assert.equal(travelling?.locationUpdatedAt, tracked.courierLocation.at);
@@ -131,11 +164,24 @@ await Promise.all([
   courier("/api/courier", "POST", { action: "deliver", reference }),
 ]);
 assert.ok(!(await courier("/api/courier")).some(order => order.reference === reference));
+await assert.rejects(courier("/api/courier", "POST", locationUpdate), { status: 409 });
 await courier("/api/courier", "POST", { action: "logout" });
 await assert.rejects(courier("/api/courier"), /HTTP 401/);
+await assert.rejects(courier("/api/courier", "POST", locationUpdate), { status: 401 });
 await courier("/api/courier", "POST", { action: "logout" });
 
-await login(admin, "/api/v1/admin", config.adminEmail);
+const supportPath = application + "/support/tickets";
+const ticket = await customer(supportPath, "POST", { reference, text: "Please confirm this delivery." });
+assert.equal(ticket.reference, reference);
+assert.ok((await admin("/api/v1/admin/support")).some(item => item.id === ticket.id && item.reference === reference));
+assert.ok(!(await otherCustomer(supportPath)).some(item => item.id === ticket.id));
+await assert.rejects(otherCustomer(supportPath, "POST", { reference, text: "Order belongs to another account." }), /HTTP 404/);
+await admin(`/api/v1/admin/support/${ticket.id}`, "PATCH", { status: "resolved", text: "Delivery confirmed." });
+const resolvedTicket = await customer(`${supportPath}/${ticket.id}`);
+assert.equal(resolvedTicket.status, "resolved");
+assert.deepEqual(resolvedTicket.messages.map(({ by, text }) => [by, text]), [
+  ["customer", "Please confirm this delivery."], ["support", "Delivery confirmed."],
+]);
 for (const order of [await customer(application + orderPath + "/tracking"), await admin("/api/v1/admin" + orderPath)]) {
   assert.equal(order.stage, "delivered");
   assert.equal(order.events.filter(event => event.stage === "delivered").length, 1);
@@ -145,6 +191,29 @@ const cancelledReference = "FIT" + randomUUID();
 const cancelledPath = "/orders/" + cancelledReference;
 await customer(application + "/orders", "POST", { ...orderInput, reference: cancelledReference });
 await customer(application + cancelledPath + "/payment", "POST", {});
+const branches = await admin("/api/v1/admin/restaurants");
+assert.ok(branches.length > 0);
+const branchPaths = branches.map(({ owner }) => `/api/v1/admin/restaurants/${encodeURIComponent(owner)}`);
+const intakeStates = [];
+try {
+  for (const [index, path] of branchPaths.entries()) {
+    const { accepting } = branches[index];
+    assert.equal(typeof accepting, "boolean");
+    intakeStates.push({ path, accepting });
+    assert.equal((await admin(path, "PATCH", { accepting: false })).accepting, false);
+  }
+  assert.ok((await admin("/api/v1/admin/restaurants")).every(branch => branch.accepting === false));
+  assert.deepEqual(await customer(deliveryPreview + "1010"), { unavailable: true });
+  await assert.rejects(customer(application + "/checkout/quote", "POST", basket), { status: 409 });
+  assert.equal((await customer(application + cancelledPath + "/tracking")).paymentStatus, "paid");
+  assert.equal((await admin("/api/v1/admin" + cancelledPath)).reference, cancelledReference);
+} finally {
+  for (const { path, accepting } of intakeStates) await admin(path, "PATCH", { accepting });
+}
+assert.deepEqual((await admin("/api/v1/admin/restaurants")).map(({ owner, accepting }) => [owner, accepting]).sort(),
+  branches.map(({ owner, accepting }) => [owner, accepting]).sort());
+assert.deepEqual(await customer(deliveryPreview + "1010"), availableDelivery);
+assert.equal((await customer(application + "/checkout/quote", "POST", basket)).total, quote.total);
 const cancelled = await customer(application + cancelledPath + "/cancel", "POST", { reason: "Local regression test" });
 assert.equal(cancelled.stage, "cancelled");
 assert.equal(cancelled.paymentStatus, "refunded");
@@ -152,16 +221,79 @@ const auditedCancellation = await admin("/api/v1/admin" + cancelledPath);
 assert.equal(auditedCancellation.paymentStatus, "refunded");
 assert.equal(auditedCancellation.total, quote.total);
 
-const branches = await admin("/api/v1/admin/restaurants");
-assert.ok(branches.length > 0);
 const stockPaths = branches.map(({ owner }) => "/api/v1/admin/menu-items/2?restaurant=" + encodeURIComponent(owner));
 const originalAvailability = await Promise.all(stockPaths.map(path => admin(path)));
+const sharedItemPath = "/api/v1/admin/menu-items/2";
+const originalItem = await admin(sharedItemPath);
+const updatedPrice = quote.lines[0].unitPrice + 125;
+const updatedName = "Pilot catalog price change";
+const updatedImage = "/menu/american.webp";
 try {
+  await admin(sharedItemPath, "PATCH", { name: updatedName, price: updatedPrice, image: updatedImage,
+    sizes: [{ id: "large", price: updatedPrice + 400 }], allergens: ["Test allergen"] });
+  const updatedMenu = await customer(application + "/restaurants/yespizz/menu");
+  const updatedItem = updatedMenu.find(item => item.id === "2");
+  assert.equal(updatedItem?.name, updatedName);
+  assert.equal(updatedItem?.price, updatedPrice);
+  assert.equal(updatedItem?.image, updatedImage);
+  const servedImage = await fetch(new URL(updatedImage, config.urls.application), { signal: AbortSignal.timeout(8000) });
+  assert.equal(servedImage.status, 200);
+  assert.match(servedImage.headers.get("content-type") ?? "", /^image\/webp\b/);
+  await servedImage.body?.cancel();
+  const updatedQuote = await customer(application + "/checkout/quote", "POST", basket);
+  assert.equal(updatedQuote.lines[0].unitPrice, updatedPrice);
+  assert.equal(updatedQuote.total, quote.total + 125);
+  const updatedReference = "FIT" + randomUUID();
+  await assert.rejects(customer(application + "/orders", "POST", { ...orderInput, reference: updatedReference }),
+    { status: 409, code: "CHECKOUT_TOTAL_CHANGED" });
+  assert.ok(!(await customer(application + "/orders")).some(order => order.reference === updatedReference));
+  const customBasket = { ...basket, items: [{ id: "2", quantity: 1 }, { id: "2", quantity: 1, size: "large" }] };
+  const customQuote = await customer(application + "/checkout/quote", "POST", customBasket);
+  const customReference = "FIT" + randomUUID();
+  const customOrder = await customer(application + "/orders", "POST", {
+    ...orderInput, ...customBasket, reference: customReference, expectedTotal: customQuote.total,
+  });
+  assert.deepEqual(customOrder.lines.map(line => [line.size ?? null, line.unitPrice, line.baseAllergens]), [
+    [null, updatedPrice, ["Test allergen"]], ["large", updatedPrice + 400, ["Test allergen"]],
+  ]);
+  await admin(sharedItemPath, "PATCH", { allergens: ["Updated test allergen"] });
+  assert.deepEqual((await customer(application + `/orders/${customReference}/tracking`)).lines, customOrder.lines);
+  assert.deepEqual((await admin(`/api/v1/admin/orders/${customReference}`)).lines, customOrder.lines);
+  await customer(application + `/orders/${customReference}/payment`, "POST", {});
+  const kitchenOrder = (await restaurant(business + "/orders")).find(order => order.reference === customReference);
+  assert.equal(kitchenOrder?.stage, "received");
+  assert.deepEqual(kitchenOrder.lines, customOrder.lines);
+  const otherBranches = [];
+  for (const { email } of config.restaurants.slice(1)) {
+    const request = client("business");
+    try { await login(request, business, email); }
+    catch (error) {
+      if (error.status !== 429 || !Number.isInteger(error.retryAfter) || error.retryAfter < 0 || error.retryAfter > 10) throw error;
+      await delay((error.retryAfter + 1) * 1000);
+      await login(request, business, email);
+    }
+    otherBranches.push(request);
+  }
+  let declines = 0;
+  const declineReason = "Branch unavailable for this test order";
+  for (const request of [restaurant, ...otherBranches]) {
+    const offered = (await request(business + "/orders")).some(order => order.reference === customReference);
+    if (!offered) continue;
+    await request(business + `/orders/${customReference}/status`, "PATCH", { stage: "rejected", reason: declineReason });
+    declines++;
+  }
+  assert.equal(declines, config.restaurants.length);
+  const declined = await customer(application + `/orders/${customReference}/tracking`);
+  assert.equal(declined.stage, "rejected");
+  assert.equal(declined.paymentStatus, "refunded");
+  assert.equal(declined.events.find(event => event.stage === "rejected")?.reason, declineReason);
   for (const path of stockPaths) await admin(path, "PATCH", { available: false });
   const menu = await customer(application + "/restaurants/yespizz/menu");
   assert.equal(menu.find(item => item.id === "2")?.available, false);
   await assert.rejects(customer(application + "/checkout/quote", "POST", basket), /HTTP 409/);
 } finally {
+  await admin(sharedItemPath, "PATCH", { name: originalItem.name, price: originalItem.price, image: originalItem.image ?? "",
+    sizes: originalItem.sizes ?? [], allergens: originalItem.allergens ?? [] });
   for (const [index, path] of stockPaths.entries()) {
     await admin(path, "PATCH", { available: originalAvailability[index].available !== false });
   }

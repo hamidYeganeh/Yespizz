@@ -341,7 +341,7 @@ export function RollingCounter({
         {Array.from({ length: PLACES }, (_, i) => {
           const p = PLACES - 1 - i;
           return (
-            <span key={p} className="rct-pair">
+            <span key={p} className="rct-pair" aria-hidden="true">
               <span className="rct-col" data-on={p < shown || undefined}>
                 <span className="rct-strip" ref={(el) => { strips.current[p] = el as HTMLDivElement | null; }}>
                   {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map((d, j) => <span key={j}>{d}</span>)}

@@ -4,6 +4,7 @@
   "private": true,
   "exports": {
     "./locales": "./src/locales.ts",
+    "./auth-retry": "./src/auth-retry.ts",
     "./request": "./src/request.ts",
     "./actions": "./src/actions.ts"
   },

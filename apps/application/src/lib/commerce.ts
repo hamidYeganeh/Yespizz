@@ -229,7 +229,8 @@ export function quoteWithOffers(input: z.output<typeof quoteSchema>) {
       }
       return total + extra.price;
     }, 0);
-    return { ...line, toppings: extras, name: dish.name ?? dish.id, unitPrice: (size ? size.price : dish.price) + extraPrice };
+    return { ...line, toppings: extras, name: dish.name ?? dish.id, unitPrice: (size ? size.price : dish.price) + extraPrice,
+      baseAllergens: dish.allergens };
   });
   const subtotal = lines.reduce((total, line) => total + line.unitPrice * line.quantity, 0);
   const stocked = eligibleRestaurants(input.address.postalCode, input.scheduledAt).filter(shop => {

@@ -11,6 +11,8 @@
     "show": "Anzeigen",
     "hide": "Verbergen",
     "submit": "Anmelden",
-    "unavailable": "Die Anmeldung ist noch nicht eingerichtet."
+    "unavailable": "Die Anmeldung ist derzeit nicht verfügbar. Versuche es erneut.",
+    "invalidCredentials": "Überprüfe deine E-Mail-Adresse und dein Passwort und versuche es erneut.",
+    "forgotPassword": "Passwort vergessen?"
   }
 }

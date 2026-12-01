@@ -8,8 +8,8 @@ Group=yespizz
 WorkingDirectory=/opt/yespizz/current
 EnvironmentFile=/etc/yespizz/staging.env
 Environment=NODE_ENV=production HOST=127.0.0.1
-ExecStartPre=/usr/bin/env node /opt/yespizz/current/scripts/check-staging.mjs
-ExecStart=/bin/sh /opt/yespizz/current/deploy/start-service.sh %i
+ExecStartPre=/usr/bin/env node scripts/check-staging.mjs
+ExecStart=/bin/sh deploy/start-service.sh %i
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=yes

@@ -108,6 +108,10 @@
 .basket-product-photo img:has(+ img + img) { transform:translate(-19%, 7%) rotate(-15deg); }
 .basket-product-copy { min-width:0; display:grid; grid-template-columns:minmax(0,1fr); align-items:center; gap:.5rem; }
 .basket-product-copy > a {overflow-wrap:anywhere}
+.configured-basket-heading { display: flex; align-items: center; gap: var(--card-gap); }
+.configured-basket-heading img { flex: 0 0 auto; width: clamp(2.5rem, 15vw, 4.5rem); height: auto; aspect-ratio: 1; object-fit: contain; }
+.configured-basket-heading p { overflow-wrap: anywhere; }
+.basket-allergens { overflow-wrap: anywhere; font-size: var(--text-sm); }
 .basket-product-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--card-gap); }
 .basket-product-actions strong {font-size:1.1rem;font-weight:800;color:var(--foreground)}
 @media (max-width:380px) {

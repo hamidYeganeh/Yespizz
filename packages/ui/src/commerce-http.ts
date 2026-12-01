@@ -8,7 +8,7 @@ export async function respond(work: () => unknown | Promise<unknown>) {
     const result = await work();
     return result instanceof Response ? result : Response.json(result, { headers });
   } catch (error) {
-    if (error instanceof CommerceError) return Response.json({ error: error.message }, { status: error.status, headers });
+    if (error instanceof CommerceError) return Response.json({ error: error.message, code: error.code }, { status: error.status, headers });
     const code = error instanceof Error && "code" in error ? error.code : undefined;
     const diagnosticCode = typeof code === "string" && /^[A-Z][A-Z0-9_]{1,39}$/.test(code) ? code : undefined;
     console.error("Commerce request failed", {

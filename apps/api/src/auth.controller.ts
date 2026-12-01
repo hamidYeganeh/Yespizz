@@ -116,6 +116,10 @@ export class AuthController {
       const value = response.headers.get(name);
       if (value) output.set(name, value);
     }
+    if (response.status === 429 && !response.headers.has('retry-after')) {
+      const delay = response.headers.get('x-retry-after');
+      if (delay && /^\d+$/.test(delay)) output.set('Retry-After', delay);
+    }
     for (const cookie of response.headers.getSetCookie())
       output.append('Set-Cookie', cookie);
     output.send(Buffer.from(await response.arrayBuffer()));

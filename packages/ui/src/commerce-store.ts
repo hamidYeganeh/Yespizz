@@ -12,7 +12,7 @@ export type Stage = "pending_payment" | "received" | "accepted" | "preparing" | 
 export type PaymentStatus = "pending" | "paid" | "failed" | "refund_pending" | "refunded" | "refund_failed";
 export type Point = { lat: number; lng: number };
 export type DeliveryAddress = { line: string; city: string; postalCode: string; unit?: string; country?: string; deliveryNotes?: string; point?: Point };
-export type OrderLine = { id: string; name: string; quantity: number; unitPrice: number; size?: string; toppings: string[]; removed: string[] };
+export type OrderLine = { id: string; name: string; quantity: number; unitPrice: number; size?: string; toppings: string[]; removed: string[]; baseAllergens?: string[] };
 export type OrderQuote = { lines: OrderLine[]; subtotal: number; discount: number; deliveryFee: number; tax?: number; total: number; currency: "eur"; scheduledAt?: string; etaMinutes: number };
 export type PublicOrder = OrderQuote & {
   reference: string; owner: string; date: string; address: DeliveryAddress; stage: Stage;
@@ -26,7 +26,7 @@ export type Order = PublicOrder & {
 };
 
 export class CommerceError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
+  constructor(readonly status: number, message: string, readonly code?: string) { super(message); }
 }
 
 function database() {

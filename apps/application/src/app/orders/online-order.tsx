@@ -3,6 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { ChevronLeft, MapPin, Check, ShoppingBag, Star } from "@repo/icons";
+import { orderDeliveryTime } from "@repo/ui/order-delivery-time";
 import { BackLink } from "../components/back-link";
 import { menu } from "../menu/[id]/catalog";
 import { useEffect, useRef, useState } from "react";
@@ -31,17 +32,35 @@ const labels: Record<string, [string, string]> = {
   refunded: ["Refunded", "Rückerstattet"], refund_failed: ["Refund requires attention", "Rückerstattung muss geprüft werden"],
 };
 
+const nextSteps: Record<string, [string, string]> = {
+  received: ["Payment confirmed. We’re waiting for a restaurant to accept your order.", "Zahlung bestätigt. Wir warten darauf, dass ein Restaurant deine Bestellung annimmt."],
+  accepted: ["The restaurant has accepted your order and will start preparing it.", "Das Restaurant hat deine Bestellung angenommen und beginnt mit der Zubereitung."],
+  preparing: ["The restaurant is preparing your order.", "Das Restaurant bereitet deine Bestellung zu."],
+  ready: ["Your order is ready. We’ll update this page when the courier picks it up.", "Deine Bestellung ist fertig. Sobald sie abgeholt wird, aktualisieren wir diese Seite."],
+  refund_pending: ["Your refund is being processed. You can check its status here.", "Deine Rückerstattung wird bearbeitet. Den aktuellen Status siehst du hier."],
+  refund_failed: ["Your refund needs review. Open order help to contact support.", "Deine Rückerstattung muss geprüft werden. Kontaktiere den Support über die Bestellhilfe."],
+};
+
 export function OnlineOrder({ reference, cancel = false }: { reference: string; cancel?: boolean }) {
   const params = useSearchParams();
+  const returnedFromPayment = params.get("payment") === "return";
   const pathname = usePathname();
   const access = params.get("access") ?? "";
   const suffix = access ? `?access=${encodeURIComponent(access)}` : "";
   const path = `orders/${encodeURIComponent(reference)}`;
-  const [order, setOrder] = useState<OnlineOrderData | null>(null);
+  const trackingKey = path + suffix;
+  const [snapshot, setSnapshot] = useState<{
+    key: string;
+    order: OnlineOrderData;
+    checkedAt: string;
+  } | null>(null);
+  const currentSnapshot = snapshot?.key === trackingKey ? snapshot : null;
+  const order = currentSnapshot?.order;
   const [error, setError] = useState<"unavailable" | "connection" | null>(null);
   const [actionError, setActionError] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const actionInFlight = useRef(false);
   const [copyStatus, setCopyStatus] = useState("");
   const german = useLocale().startsWith("de");
   const fmt = useFormatter();
@@ -50,17 +69,23 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
   const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
-    let live = true;
+    const controller = new AbortController();
     let loading = false;
+    const offline = () => setError(current => current === "unavailable" ? current : "connection");
     async function load() {
       if (loading) return;
+      if (!navigator.onLine) {
+        offline();
+        return;
+      }
       loading = true;
       const revision = trackingRevision.current;
       try {
-        const value = await commerceApi<OnlineOrderData>(`${path}/tracking${suffix}`, "GET", undefined, AbortSignal.timeout(8000));
-        if (!live || revision !== trackingRevision.current) return;
-        setOrder(value);
-        setError(null);
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
+        const value = await commerceApi<OnlineOrderData>(`${path}/tracking${suffix}`, "GET", undefined, signal);
+        if (controller.signal.aborted || revision !== trackingRevision.current) return;
+        setSnapshot({ key: trackingKey, order: value, checkedAt: new Date().toISOString() });
+        setError(navigator.onLine ? null : "connection");
         if (value.paymentStatus === "paid") {
           const key = `yespizz-checkout-${value.reference}`;
           const basket = sessionStorage.getItem(key);
@@ -79,9 +104,9 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
           }
         }
       } catch (failure) {
-        if (!live || revision !== trackingRevision.current) return;
+        if (controller.signal.aborted || revision !== trackingRevision.current) return;
         const unavailable = failure instanceof CommerceRequestError && [401, 403, 404].includes(failure.status);
-        if (unavailable) setOrder(null);
+        if (unavailable) setSnapshot(null);
         setError(unavailable ? "unavailable" : "connection");
       } finally {
         loading = false;
@@ -90,37 +115,52 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
     void load();
     const interval = setInterval(load, 7000);
     window.addEventListener("online", load);
+    window.addEventListener("offline", offline);
     return () => {
-      live = false;
+      controller.abort();
       clearInterval(interval);
       window.removeEventListener("online", load);
+      window.removeEventListener("offline", offline);
     };
-  }, [path, suffix, refresh]);
+  }, [path, suffix, trackingKey, refresh]);
 
   async function action(type: "cancel" | "payment") {
+    if (actionInFlight.current) return;
+    actionInFlight.current = true;
     setBusy(true);
     setActionError("");
     try {
       if (type === "cancel") {
-        const cancelled = await commerceApi<OnlineOrderData>(`${path}/cancel${suffix}`, "POST", { reason });
+        const cancelled = await commerceApi<OnlineOrderData>(`${path}/cancel${suffix}`, "POST", { reason }, AbortSignal.timeout(20_000));
         trackingRevision.current++;
-        setOrder(cancelled);
+        setSnapshot({ key: trackingKey, order: cancelled, checkedAt: new Date().toISOString() });
         setError(null);
       }
       else {
-        const result = await commerceApi<{ url: string | null }>(`${path}/payment${suffix}`, "POST", {});
-        if (result.url) window.location.assign(result.url);
-        else setRefresh(value => value + 1);
+        const result = await commerceApi<{ url: string | null }>(`${path}/payment${suffix}`, "POST", {}, AbortSignal.timeout(20_000));
+        if (result?.url === null) setRefresh(value => value + 1);
+        else if (typeof result?.url === "string" && result.url.trim()) window.location.assign(result.url);
+        else throw new Error(german ? "Die Zahlungsantwort war unvollständig. Bitte versuche es erneut." : "The payment response was incomplete. Please try again.");
       }
-    } catch (failure) { setActionError(failure instanceof Error ? failure.message : "The request could not be completed."); }
-    finally { setBusy(false); }
+    } catch (failure) {
+      if (failure instanceof DOMException && failure.name === "TimeoutError") {
+        setActionError(german ? "Die Verbindung hat zu lange gedauert. Prüfe den aktuellen Bestellstatus." : "The connection timed out. Check the current order status.");
+        setRefresh(value => value + 1);
+      } else {
+        setActionError(failure instanceof Error ? failure.message : "The request could not be completed.");
+      }
+    } finally {
+      actionInFlight.current = false;
+      setBusy(false);
+    }
   }
 
   const cancellable = order && ["received", "accepted"].includes(order.stage);
-  const estimated = order?.estimatedAt ?? order?.scheduledAt ?? (order ? new Date(Date.parse(order.date) + order.etaMinutes * 60000).toISOString() : undefined);
+  const estimated = order && orderDeliveryTime(order);
   const dish = menu.find(item => item.id === order?.lines[0]?.id);
   const location = order?.stage === "out_for_delivery" ? order.courierLocation : undefined;
   const staleLocation = location && Date.now() - Date.parse(location.at) > 120_000;
+  const nextStep = order && (nextSteps[order.paymentStatus] ?? nextSteps[order.stage]);
 
   async function copyReference() {
     try {
@@ -141,6 +181,12 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
             : order
               ? (german ? "Die Aktualisierung ist fehlgeschlagen. Du siehst den zuletzt geladenen Stand." : "Could not refresh the order. You’re seeing its last loaded status.")
               : (german ? "Die Bestellung konnte nicht geladen werden." : "Could not load the order.")}</p>
+          {error === "connection" && currentSnapshot && <p>
+            {german ? "Zuletzt aktualisiert" : "Last refreshed"}{" "}
+            <time dateTime={currentSnapshot.checkedAt}>{fmt.dateTime(new Date(currentSnapshot.checkedAt), {
+              dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Vienna",
+            })}</time>
+          </p>}
           {error === "unavailable" && <Link href={signInHref(pathname)}>{german ? "Anmelden" : "Sign in"}</Link>}
           <Button size="sm" variant="secondary" onPress={() => setRefresh(value => value + 1)}>
             {german ? "Erneut versuchen" : "Try again"}
@@ -149,7 +195,8 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
         {!order && !error && <p role="status">{german ? "Bestellung wird geladen …" : "Loading order…"}</p>}
         {order && <>
           <section className="receipt-hero"><div><span className="receipt-payment">{order.paymentStatus === "paid" ? <Check/> : <ShoppingBag/>}{name(order.paymentStatus)}</span><h2 role="status">{name(order.stage)}</h2><time dateTime={order.date}>{fmt.dateTime(new Date(order.date), {dateStyle:"medium", timeZone:"Europe/Vienna"})}</time></div>{dish && <Image src={dish.image} width={140} height={140} alt=""/>}</section>
-          {estimated && !["delivered", "cancelled", "rejected"].includes(order.stage) && <p>{german ? "Voraussichtlich" : "Estimated delivery"} {fmt.dateTime(new Date(estimated), { timeZone: "Europe/Vienna", dateStyle: "medium", timeStyle: "short" })}</p>}
+          {nextStep && <p role="status">{nextStep[german ? 1 : 0]}</p>}
+          {estimated && ["received", "accepted", "preparing", "ready", "out_for_delivery"].includes(order.stage) && <p>{german ? "Voraussichtlich" : "Estimated delivery"} {fmt.dateTime(new Date(estimated), { timeZone: "Europe/Vienna", dateStyle: "medium", timeStyle: "short" })}</p>}
           <div className="receipt-address"><MapPin/><div><small>{german ? "Lieferadresse" : "Delivery address"}</small><p>{[order.address.line, order.address.unit, order.address.postalCode, order.address.city].filter(Boolean).join(", ")}</p></div></div>
           <section className="receipt-items"><h2>{german ? "Bestellübersicht" : "Order summary"}</h2><ul>{order.lines.map((line, index) => <li key={`${line.id}-${index}`}>{line.quantity} × {line.name}{line.size && ` · ${line.size}`}{line.toppings.length > 0 && ` · +${line.toppings.join(", ")}`}{line.removed.length > 0 && ` · −${line.removed.join(", ")}`}</li>)}</ul>
           <p className="receipt-total"><span>{german ? "Gesamt" : "Total"}</span><strong>{fmt.number(order.total / 100, { style: "currency", currency: "EUR" })}</strong></p></section>
@@ -176,10 +223,16 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
           {order.stage === "pending_payment" && <>
             <p role="status">{order.paymentStatus === "failed"
               ? (german ? "Die Zahlung ist fehlgeschlagen. Du kannst sie erneut versuchen." : "The payment failed. You can try again.")
-              : (german ? "Wenn du bereits bezahlt hast, warte hier auf die Bestätigung. Der Status aktualisiert sich automatisch." : "If you already paid, wait here for confirmation. The status updates automatically.")}</p>
-            <Button isDisabled={busy} onPress={() => void action("payment")}>{order.paymentStatus === "failed"
+              : returnedFromPayment
+                ? (german ? "Wir warten auf die Zahlungsbestätigung. Das Restaurant erhält deine Bestellung danach. Der Status aktualisiert sich automatisch." : "We’re waiting for payment confirmation. The restaurant receives your order after that. The status updates automatically.")
+                : (german ? "Wenn du bereits bezahlt hast, warte hier auf die Bestätigung. Der Status aktualisiert sich automatisch." : "If you already paid, wait here for confirmation. The status updates automatically.")}</p>
+            <Button isDisabled={busy} onPress={() => {
+              if (returnedFromPayment && order.paymentStatus !== "failed") setRefresh(value => value + 1);
+              else void action("payment");
+            }}>{order.paymentStatus === "failed"
               ? (german ? "Zahlung erneut versuchen" : "Retry payment")
-              : (german ? "Zahlung fortsetzen" : "Resume payment")}</Button>
+              : returnedFromPayment ? (german ? "Zahlungsstatus prüfen" : "Check payment status")
+                : (german ? "Zahlung fortsetzen" : "Resume payment")}</Button>
           </>}
           {cancellable && (cancel ? <><label>{german ? "Grund" : "Reason"}<Input value={reason} onChange={event => setReason(event.target.value)} /></label>
             <Button variant="danger" isDisabled={busy} onPress={() => void action("cancel")}>{german ? "Bestellung stornieren" : "Cancel order"}</Button></>

@@ -11,6 +11,8 @@
     "show": "Tonen",
     "hide": "Verbergen",
     "submit": "Aanmelden",
-    "unavailable": "Aanmelden voor beheerders is niet ingesteld."
+    "unavailable": "Aanmelden is momenteel niet beschikbaar. Probeer het opnieuw.",
+    "invalidCredentials": "Controleer je e-mailadres en wachtwoord en probeer het opnieuw.",
+    "forgotPassword": "Wachtwoord vergeten?"
   }
 }

@@ -2,12 +2,16 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { Button, Card, Input } from "@heroui/react";
-import { useFormatter, useLocale } from "next-intl";
+import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { maxLineQuantity } from "../../../lib/basket-limits";
 import { addConfiguredLine, type ConfiguredLine } from "../../payment/cart";
-import { useLiveCatalogState, type LiveItem } from "../live-catalog";
+import { catalogImage, catalogUnitPrice, useLiveCatalogState, type LiveItem } from "../live-catalog";
+import { menu } from "./catalog";
+
+const translatedIngredients = new Map(menu.flatMap(item => item.ingredients.map(ingredient => [String(ingredient), ingredient] as const)));
 
 export function CustomizeDish({ id, fallback }: { id: string; fallback?: boolean }) {
   const de = useLocale().startsWith("de");
@@ -34,9 +38,11 @@ export function DishOptions({ item, standalone, connectionFailed, retry, editing
   const [quantity, setQuantity] = useState(String(editing?.quantity ?? 1));
   const [basketError, setBasketError] = useState<"missing" | "limit" | "line-limit" | null>(null);
   const fmt = useFormatter();
+  const menuText = useTranslations("Application.menu");
   const de = useLocale().startsWith("de");
   const router = useRouter();
-  const price = (item.sizes.find(value => value.id === size)?.price ?? item.price) + item.addOns.reduce((sum, extra) => sum + (toppings.includes(extra.id) ? extra.price : 0), 0);
+  const price = catalogUnitPrice(item, size, toppings);
+  const image = standalone ? catalogImage(item) : undefined;
   const money = (cents: number) => fmt.number(cents / 100, { style: "currency", currency: "EUR" });
   function toggle(values: string[], value: string) { return values.includes(value) ? values.filter(current => current !== value) : [...values, value]; }
   const showOptions = Boolean(editing) || standalone || item.sizes.length > 0 || item.addOns.length > 0 || item.removable.length > 0;
@@ -44,7 +50,19 @@ export function DishOptions({ item, standalone, connectionFailed, retry, editing
     toppings.some(id => !item.addOns.some(option => option.id === id)) ||
     removed.some(ingredient => !item.removable.includes(ingredient));
   return <Card className="checkout-card"><Card.Content>
-    {standalone && <><Link href="/menu">{de ? "Speisekarte" : "Menu"}</Link><h1>{item.name ?? item.id}</h1><p>{item.ingredients.join(", ")}</p></>}
+    {standalone && <>
+      <Link href="/menu">{de ? "Speisekarte" : "Menu"}</Link>
+      <h1>{item.name ?? item.id}</h1>
+      {image && <Image className="dish-photo" src={image} width={280} height={280} sizes="(max-width: 544px) 80vw, 280px" loading="eager" alt="" />}
+      <p>{money(item.price)}</p>
+      {item.ingredients.length > 0 && <section>
+        <h2>{menuText("ingredients")}</h2>
+        <ul>{item.ingredients.map(ingredient => {
+          const key = translatedIngredients.get(ingredient);
+          return <li key={ingredient}>{key ? menuText(key) : ingredient}</li>;
+        })}</ul>
+      </section>}
+    </>}
     <p><strong>{de ? "Allergene" : "Allergens"}</strong>{" · "}
       {item.allergens.length ? item.allergens.join(", ") :
         (de ? "Keine Angaben verfügbar. Frage vor der Bestellung beim Restaurant nach." :

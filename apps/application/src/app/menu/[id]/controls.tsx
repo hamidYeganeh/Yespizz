@@ -74,7 +74,8 @@ export function OrderControls({
   const [saved, toggleSaved] = useSavedDish(item.id);
   const [quantity, setQuantity] = useState(0);
   const [basketLimit, setBasketLimit] = useState<"quantity" | "lines" | null>(null);
-  const german = useLocale().startsWith("de");
+  const locale = useLocale();
+  const german = locale.startsWith("de");
   const offline = process.env.NEXT_PUBLIC_YESPIZ_OFFLINE === "1";
   const { items, failed, retry } = useLiveCatalogState(true);
   const liveItem = items?.find(entry => entry.id === item.id);
@@ -136,7 +137,12 @@ export function OrderControls({
                   <div className="order-details">
                   <div className="total">
                     <small>{t("total")}</small>
-                    <strong>€<SlidingNumber number={quantity * price} initiallyStable /></strong>
+                    <strong>
+                      <span aria-hidden="true">€<SlidingNumber number={quantity * price} initiallyStable /></span>
+                      <span className="sr-only">
+                        {new Intl.NumberFormat(locale, { style: "currency", currency: "EUR" }).format(quantity * price)}
+                      </span>
+                    </strong>
                   </div>
                   <RollingCounter max={offline ? undefined : maxLineQuantity} start={quantity} value={quantity} lessLabel={t("decrease")} moreLabel={t("increase")}
                     label={t("quantity")} onChange={next => {

@@ -6,8 +6,9 @@ const [role, target, publicTarget] = process.argv.slice(2);
 function httpsOrigin(value) {
   const url = new URL(value);
   if (url.protocol !== "https:" || url.href !== url.origin + "/" ||
-      /^(localhost|127\.|0\.|\[::|.*\.localhost$)/i.test(url.hostname)) {
-    throw new Error("Provide a public HTTPS origin without a path.");
+      url.port || !/^[a-z0-9.-]+$/.test(url.hostname) || !url.hostname.includes(".") ||
+      url.hostname.endsWith(".") || /^(127\.|0\.|.*\.localhost$)/i.test(url.hostname)) {
+    throw new Error("Provide a public HTTPS hostname with the default port and no path.");
   }
   return url;
 }
@@ -33,9 +34,6 @@ if (role === "--all" || role === "--caddy") {
   if (role === "--caddy") {
     const ports = { application: 7031, admin: 7032, business: 7033, courier: 7034 };
     const sites = mappings.map(({ name, host, public: external }) => {
-      if (![host, external].every(url => /^[a-z0-9.-]+$/i.test(url.hostname) && !url.port)) {
-        throw new Error("Caddy generation requires public DNS hostnames and the default HTTPS port.");
-      }
       return `${host.hostname} {
   header X-Yespizz-Release {$YESPIZZ_RELEASE_ID:unknown}
   reverse_proxy 127.0.0.1:${ports[name]} {

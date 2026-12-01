@@ -164,7 +164,7 @@ export async function staffCommerce(request: Request, path: string[], owner?: st
         if (role === "kitchen" && !["accepted", "preparing", "ready", "rejected"].includes(stage) ||
           role === "dispatch" && !["out_for_delivery", "delivered"].includes(stage)) throw new CommerceError(403, "Your role cannot apply this order stage.");
         const reason = inputText(body.reason, 500);
-        if (!offer && ["rejected", "cancelled"].includes(stage) && !reason) throw new CommerceError(400, "Enter a reason.");
+        if (["rejected", "cancelled"].includes(stage) && !reason) throw new CommerceError(400, "Enter a reason.");
         if (["out_for_delivery","delivered"].includes(stage) && (order.sharedPayout !== undefined || order.courierId)) throw new CommerceError(409,"Confirm pickup and delivery in the courier app.");
         if (stage === "delivered" && ["ready","out_for_delivery"].includes(order.stage)) await settleDelivery(order);
         const updated = withCommerce(db => {

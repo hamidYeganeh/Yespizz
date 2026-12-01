@@ -33,7 +33,7 @@ import { ScheduleOrder } from "../../components/ui/calendar-widget";
 import { useProfileValue } from "../profile/profile-data";
 import { previousAppPath } from "../components/back-link";
 import { MenuCard } from "../menu/menu-card";
-import { useLiveCatalogState } from "../menu/live-catalog";
+import { catalogImage, catalogUnitPrice, useLiveCatalogState } from "../menu/live-catalog";
 import { DishOptions } from "../menu/[id]/customize";
 import { RollingCounter } from "../components/rolling-counter";
 import { maxBasketLines, maxLineQuantity } from "../../lib/basket-limits";
@@ -89,7 +89,7 @@ function PaymentAmount({
       <span className="payment-number-space" aria-hidden="true">
         {currency.format(reserve)}
       </span>
-      <span className="payment-number-value">
+      <span className="payment-number-value" aria-hidden="true">
         {parts.map((part, i) => {
           if (
             part.type === "integer" &&
@@ -114,6 +114,7 @@ function PaymentAmount({
             : null;
         })}
       </span>
+      <span className="sr-only">{currency.format(value)}</span>
     </span>
   );
 }
@@ -185,9 +186,22 @@ export function PaymentFlow() {
   const sheet = useRef<HTMLDialogElement>(null);
   const count = entries.reduce((sum, item) => sum + basket[item.id]!, 0) + configured.reduce((sum, item) => sum + item.quantity, 0);
   const subtotal = entries.reduce(
-    (sum, item) => sum + basket[item.id]! * item.price,
+    (sum, item) => sum + basket[item.id]! * ((catalogById.get(item.id)?.price ?? item.price * 100) / 100),
     0,
-  ) + configured.reduce((sum, item) => sum + item.unitPrice * item.quantity / 100, 0);
+  ) + configured.reduce((sum, line) => sum + displayUnitPrice(line) * line.quantity / 100, 0);
+
+  function displayUnitPrice(line: (typeof configured)[number]) {
+    const item = catalogById.get(line.id);
+    return item?.available && !blockedLines.includes(line) ? catalogUnitPrice(item, line.size, line.toppings) : line.unitPrice;
+  }
+
+  function basketAllergens(allergens?: string[], customized = false) {
+    return <p className="basket-allergens">
+      <strong>{customized ? (german ? "Allergene des Grundprodukts" : "Base item allergens") : (german ? "Allergene" : "Allergens")}</strong>{" · "}
+      {allergens?.length ? allergens.join(", ") : (german ? "Keine Angaben verfügbar." : "Information unavailable.")}
+      {(customized || !allergens?.length) && <> {german ? "Frage vor der Bestellung beim Restaurant nach." : "Ask the restaurant before ordering."}</>}
+    </p>;
+  }
   const [scheduledAt, setScheduledAt] = useProfileValue("checkout-scheduled-at", "");
   const discount = code ? Math.min(offerAmount, subtotal) : 0;
   const total = subtotal - discount;
@@ -260,6 +274,7 @@ export function PaymentFlow() {
   const requestRef = useRef({ key: "", reference: "" });
   const inFlight = useRef(false);
   const [resume, setResume] = useState("");
+  const [returnedWithoutPayment, setReturnedWithoutPayment] = useState(false);
   const orderInput = { owner, address, scheduledAt, code, items: [
     ...entries.map(item => ({ id: item.id, quantity: basket[item.id] })),
     ...configured.map(({ id, quantity, size, toppings, removed }) => ({ id, quantity, size, toppings, removed })),
@@ -269,11 +284,47 @@ export function PaymentFlow() {
   const currentQuote = confirmedQuote?.key === quoteKey ? confirmedQuote.price : null;
   useEffect(() => {
     if (!online) return;
-    setResume(new URLSearchParams(location.search).get("resume") ?? "");
+    const params = new URLSearchParams(location.search);
+    const reference = params.get("resume") ?? "";
+    setResume(/^FIT[0-9a-f-]{36}$/i.test(reference) ? reference : "");
+    setReturnedWithoutPayment(params.get("payment") === "cancelled");
     commerceApi<typeof contact & { contactPhone?: string }>("me").then(data => {
       setContact(previous => ({ name: previous.name || data.name || "", email: previous.email || data.email || "", phone: previous.phone || data.contactPhone || "" }));
     }).catch(() => {});
   }, [online]);
+  useEffect(() => {
+    if (!online || !/^FIT[0-9a-f-]{36}$/i.test(resume)) return;
+    const controller = new AbortController();
+    let checking = false;
+    let resolved = false;
+    async function checkResumedOrder() {
+      if (resolved || checking || !navigator.onLine || document.visibilityState !== "visible") return;
+      checking = true;
+      try {
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
+        const path = `orders/${encodeURIComponent(resume)}`;
+        const order = await commerceApi<{ paymentStatus: string; stage: string }>(`${path}/tracking`, "GET", undefined, signal);
+        if (!controller.signal.aborted && (order?.paymentStatus === "paid" || ["cancelled", "rejected"].includes(order?.stage))) {
+          resolved = true;
+          router.replace(`/${path}`);
+        }
+      } catch {
+        // Keep the manual status link available when the order cannot be read.
+      } finally {
+        checking = false;
+      }
+    }
+    void checkResumedOrder();
+    const timer = setInterval(checkResumedOrder, 7000);
+    document.addEventListener("visibilitychange", checkResumedOrder);
+    window.addEventListener("online", checkResumedOrder);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", checkResumedOrder);
+      window.removeEventListener("online", checkResumedOrder);
+    };
+  }, [online, resume, router]);
   useEffect(() => {
     if (!online) return;
     let active = true;
@@ -321,13 +372,17 @@ export function PaymentFlow() {
         router.push(signInHref(window.location.pathname + window.location.search));
         return;
       }
+      if (failure instanceof DOMException && failure.name === "TimeoutError") {
+        setError(german ? "Die Verbindung hat zu lange gedauert. Bitte versuche es erneut." : "The connection timed out. Please try again.");
+        return;
+      }
       setError(failure instanceof Error ? failure.message : "Checkout is unavailable.");
     }
     finally { inFlight.current = false; setPending(false); }
   }
 
   async function requireCheckoutSession(destination: string) {
-    const session = await fetch("/api/v1/auth/session", { cache: "no-store" });
+    const session = await fetch("/api/v1/auth/session", { cache: "no-store", signal: AbortSignal.timeout(10_000) });
     if (session.status === 401) {
       router.push(signInHref(destination));
       return false;
@@ -340,8 +395,12 @@ export function PaymentFlow() {
     const returnUrl = new URL(window.location.href);
     returnUrl.searchParams.set("resume", reference);
     if (!(await requireCheckoutSession(returnUrl.pathname + returnUrl.search))) return;
-    const result = await commerceApi<{ url: string | null }>(`orders/${encodeURIComponent(reference)}/payment`, "POST", {});
-    if (!result.url) {
+    const result = await commerceApi<{ url: string | null }>(`orders/${encodeURIComponent(reference)}/payment`, "POST", {}, AbortSignal.timeout(20_000));
+    if (result?.url !== null && (typeof result?.url !== "string" || !result.url.trim())) {
+      throw new Error(german ? "Die Zahlungsantwort war unvollständig. Versuche es mit derselben Bestellung erneut." :
+        "The payment response was incomplete. Try again with the same order.");
+    }
+    if (result.url === null) {
       router.push(`/orders/${encodeURIComponent(reference)}`);
       return;
     }
@@ -349,6 +408,8 @@ export function PaymentFlow() {
     if (destination.origin === window.location.origin) {
       router.push(destination.pathname + destination.search);
     } else {
+      window.history.replaceState(window.history.state, "", returnUrl.pathname + returnUrl.search);
+      setResume(reference);
       window.location.assign(destination.href);
     }
   }
@@ -369,7 +430,7 @@ export function PaymentFlow() {
     if (online && address && (screen === "delivery" || screen === "payment")) {
       await handleOnline(async () => {
         if (!currentQuote || screen === "delivery") {
-          const price = await commerceApi<CheckoutQuote>("checkout/quote", "POST", orderInput);
+          const price = await commerceApi<CheckoutQuote>("checkout/quote", "POST", orderInput, AbortSignal.timeout(10_000));
           setConfirmedQuote({ key: quoteKey, price });
           if (screen === "delivery") show("payment");
           return;
@@ -386,8 +447,22 @@ export function PaymentFlow() {
           sessionStorage.setItem(`yespizz-open-checkout-${key}`, requestRef.current.reference);
         }
         const { reference } = requestRef.current;
-        try { await commerceApi("orders", "POST", { ...orderInput, ...contact, reference, expectedTotal: currentQuote.total }); }
-        catch (failure) { setConfirmedQuote(null); throw failure; }
+        try {
+          await commerceApi("orders", "POST", { ...orderInput, ...contact, reference, expectedTotal: currentQuote.total }, AbortSignal.timeout(15_000));
+        }
+        catch (failure) {
+          if (failure instanceof CommerceRequestError && failure.code === "CHECKOUT_TOTAL_CHANGED") {
+            setConfirmedQuote(null);
+            throw new Error(german ? "Der Gesamtbetrag hat sich geändert. Prüfe den neuen Preis vor der Zahlung." :
+              "The total changed. Review the new price before paying.");
+          }
+          if (!(failure instanceof CommerceRequestError) || failure.status >= 500) {
+            throw new Error(german ? "Die Bestellung konnte nicht bestätigt werden. Versuche es erneut, um dieselbe Bestellung fortzusetzen." :
+              "Could not confirm the order. Try again to continue with the same order.");
+          }
+          if (failure.status !== 401) setConfirmedQuote(null);
+          throw failure;
+        }
         sessionStorage.setItem(`yespizz-checkout-${reference}`, JSON.stringify([stored, configuredStored]));
         sessionStorage.setItem(`yespizz-checkout-key-${reference}`, key);
         await pay(reference);
@@ -430,8 +505,19 @@ export function PaymentFlow() {
       <main className="checkout">
         {error && <p role="alert">{error}</p>}
         {resume && <Card className="checkout-card">
+          {returnedWithoutPayment && <p role="status">{german
+            ? "Du hast die Zahlungsseite verlassen. Prüfe den Bestellstatus oder setze die Zahlung fort."
+            : "You left the payment page. Check your order status or resume payment."}</p>}
           <Button onPress={() => void handleOnline(() => pay(resume))} isDisabled={pending}>{german ? "Zahlung fortsetzen" : "Resume payment"}</Button>
-          <Button variant="outline" onPress={() => setResume("")}>{german ? "Schließen" : "Dismiss"}</Button>
+          <ButtonLink href={`/orders/${encodeURIComponent(resume)}`}>{german ? "Bestellstatus prüfen" : "Check order status"}</ButtonLink>
+          <Button variant="outline" onPress={() => {
+            const url = new URL(window.location.href);
+            url.searchParams.delete("resume");
+            url.searchParams.delete("payment");
+            window.history.replaceState(null, "", url);
+            setResume("");
+            setReturnedWithoutPayment(false);
+          }}>{german ? "Schließen" : "Dismiss"}</Button>
         </Card>}
         <header aria-busy={pending}>
           <Button
@@ -515,7 +601,8 @@ export function PaymentFlow() {
                   <PackageOpen />
                   {t("summary")}
                   <b>
-                    <SlidingNumber number={count} />
+                    <span aria-hidden="true"><SlidingNumber number={count} /></span>
+                    <span className="sr-only">{format.number(count)}</span>
                   </b>
                 </h2>
                 <dl>
@@ -565,32 +652,45 @@ export function PaymentFlow() {
               </Card.Content>
             </Card>}
             {screen === "items" &&
-              entries.map((item) => (
-                <MenuCard key={item.id} item={item} basket={{ quantity:basket[item.id]!, controls:(
-                  <RollingCounter max={online ? maxLineQuantity : undefined} start={basket[item.id]} value={basket[item.id]} label={dish("quantity")+" · "+dish(item.key)} lessLabel={dish("decrease")} moreLabel={dish("increase")} onChange={quantity => {
+              entries.map((item) => {
+                const liveItem = catalogById.get(item.id);
+                const name = liveItem?.name ?? dish(item.key);
+                return <MenuCard key={item.id} item={liveItem ? { ...item, image: catalogImage(liveItem) ?? item.image, price: liveItem.price / 100 } : item} liveName={name} basket={{ quantity:basket[item.id]!, details: online ? basketAllergens(liveItem?.allergens) : undefined, controls:(
+                  <RollingCounter max={online ? maxLineQuantity : undefined} start={basket[item.id]} value={basket[item.id]} label={dish("quantity")+" · "+name} lessLabel={dish("decrease")} moreLabel={dish("increase")} onChange={quantity => {
                     const next = readBasket();
                     if (quantity) next[item.id] = quantity;
                     else delete next[item.id];
                     localStorage.setItem("yespiz-basket", JSON.stringify(next));
                     window.dispatchEvent(new Event("storage"));
                   }} />
-                )}} />
-              ))}
+                )}} />;
+              })}
             {screen === "items" && configured.map(line => {
               const item = catalogById.get(line.id);
+              const name = item?.name ?? line.name;
+              const image = item && catalogImage(item);
+              const options = [line.size, ...line.toppings.map(id => `+${item?.addOns.find(option => option.id === id)?.name ?? id}`),
+                ...line.removed.map(ingredient => `−${ingredient}`)].filter(Boolean);
               return <Card key={line.key} className="checkout-card"><Card.Content>
-              <ButtonLink href={`/menu/${encodeURIComponent(line.id)}`}>{line.name}</ButtonLink>
-              <p>{[line.size, ...line.toppings.map(item => `+${item}`), ...line.removed.map(item => `−${item}`)].filter(Boolean).join(" · ")}</p>
-              <p>{money(line.unitPrice / 100)}</p>
+              <div className="configured-basket-heading">
+                {image && <Image src={image} width={72} height={72} alt="" />}
+                <div className="basket-product-copy">
+                  <ButtonLink href={`/menu/${encodeURIComponent(line.id)}`}>{name}</ButtonLink>
+                  {options.length > 0 && <p>{options.join(" · ")}</p>}
+                </div>
+              </div>
+              {online && basketAllergens(item?.allergens, options.length > 0)}
               {item?.available && <Button size="sm" variant="secondary" aria-expanded={editingLine === line.key}
                 onPress={() => setEditingLine(editingLine === line.key ? "" : line.key)}>
                 {editingLine === line.key ? (german ? "Bearbeitung schließen" : "Close editor") : (german ? "Optionen bearbeiten" : "Edit options")}
               </Button>}
               {item?.available && editingLine === line.key && <DishOptions item={item} editing={line} standalone={false}
                 connectionFailed={menuFailed} retry={retryMenu} onDone={() => setEditingLine("")}/>}
-              <RollingCounter max={online ? maxLineQuantity : undefined} start={line.quantity} value={line.quantity} label={`${dish("quantity")} · ${line.name}`} lessLabel={dish("decrease")} moreLabel={dish("increase")} onChange={quantity => {
+              <div className="basket-product-actions"><strong>{money(displayUnitPrice(line) / 100)}</strong>
+              <RollingCounter max={online ? maxLineQuantity : undefined} start={line.quantity} value={line.quantity} label={`${dish("quantity")} · ${name}`} lessLabel={dish("decrease")} moreLabel={dish("increase")} onChange={quantity => {
                 saveConfiguredBasket(readConfiguredBasket().flatMap(item => item.key !== line.key ? [item] : quantity ? [{ ...item, quantity }] : []));
               }} />
+              </div>
             </Card.Content></Card>;
             })}
             {screen === "delivery" && (

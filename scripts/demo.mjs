@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -21,6 +21,9 @@ const urls = Object.fromEntries(Object.entries(ports).map(([app, port]) => [app,
 const mobile = process.argv.includes("--mobile");
 const verify = process.argv.includes("--verify");
 const verifyBuilt = process.argv.includes("--verify-built");
+const verifyRestore = process.argv.includes("--verify-restore");
+if (verifyRestore && !verify) throw new Error("--verify-restore requires --verify.");
+if (verifyRestore && mobile) throw new Error("--verify-restore requires the loopback environment.");
 if (verifyBuilt && !verify) throw new Error("--verify-built requires --verify.");
 if (verifyBuilt && !existsSync(join(root, ".release-id"))) throw new Error("Build the release before verifying it.");
 const release = verifyBuilt ? readFileSync(join(root, ".release-id"), "utf8").trim() : "";
@@ -121,6 +124,28 @@ async function waitFor(app, path = "/") {
   throw new Error(`Could not start ${app} at ${url} (${lastResult}).`);
 }
 
+async function restoredSession(origin, prefix, email) {
+  const login = await fetch(`${origin}${prefix}/auth/sign-in`, {
+    method: "POST", headers: { Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password }), signal: AbortSignal.timeout(10000),
+  });
+  const cookie = login.headers.getSetCookie().map(value => value.split(";")[0]).join("; ");
+  await login.body?.cancel();
+  if (!login.ok || !cookie) throw new Error(`Could not sign in after restoring ${prefix}.`);
+  return async path => {
+    const response = await fetch(`${origin}${prefix}/${path}`, { headers: { Cookie: cookie }, signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error(`Restored data read returned HTTP ${response.status}.`);
+    return response.json();
+  };
+}
+
+async function checkRestoredAccount(email, reference, ticketId) {
+  const read = await restoredSession(urls.application, "/api/v1", email);
+  const [order, ticket] = await Promise.all([read(`orders/${reference}/tracking`), read(`support/tickets/${ticketId}`)]);
+  if (order.reference !== reference || order.stage !== "delivered" || order.paymentStatus !== "paid" ||
+      ticket.reference !== reference || ticket.status !== "resolved") throw new Error("Restored records did not match across the customer API.");
+}
+
 async function seed() {
   const { auth, db } = await staffStore("business");
   const hash = await (await auth.$context).password.hash(password);
@@ -189,6 +214,53 @@ try {
       runner.once("error", reject);
       runner.once("exit", code => code === 0 ? resolve() : reject(new Error(`HTTP verification exited with ${code}.`)));
     });
+    if (verifyRestore) {
+      const exited = children.filter(child => child.exitCode === null && child.signalCode === null)
+        .map(child => new Promise(resolve => child.once("exit", resolve)));
+      stop();
+      await Promise.all(exited);
+      children.length = 0;
+      const backup = join(databases, "backup");
+      const restored = join(databases, "restored");
+      for (const [script, args] of [["backup-sqlite.mjs", [backup]], ["restore-sqlite.mjs", [backup, restored]]]) {
+        execFileSync(process.execPath, [join(root, "scripts", script), ...args], { env, stdio: "pipe" });
+      }
+      const restoredOrders = new DatabaseSync(join(restored, "order.sqlite"), { readOnly: true });
+      const restoredAuth = new DatabaseSync(join(restored, "auth.sqlite"), { readOnly: true });
+      let restoredRecord;
+      try {
+        const order = restoredOrders.prepare(`SELECT o.stage, o.payment, o.shopper, o.reference, r.id AS ticket_id,
+          json_extract(r.data, '$.status') AS ticket_status
+          FROM commerce_orders o JOIN commerce_records r
+            ON json_extract(r.data, '$.reference') = o.reference
+          WHERE r.scope='admin' AND r.collection='support' AND o.stage='delivered'`).get();
+        const account = order && restoredAuth.prepare('SELECT email FROM "user" WHERE id = ?').get(order.shopper);
+        if (order?.payment !== "paid" || order?.ticket_status !== "resolved" || account?.email !== customerEmail) {
+          throw new Error("Could not match the restored paid order, resolved support ticket and customer account.");
+        }
+        restoredRecord = order;
+      } finally {
+        restoredOrders.close();
+        restoredAuth.close();
+      }
+      for (const name of ["ORDER", "BUSINESS", "ADMIN", "AUTH"]) {
+        process.env[`${name}_DATABASE_PATH`] = join(restored, `${name.toLowerCase()}.sqlite`);
+      }
+      stopping = false;
+      launch("api");
+      await waitFor("api");
+      const frontends = ["application", "admin", "business", "courier"];
+      for (const app of frontends) launch(app);
+      await Promise.all(frontends.map(app => waitFor(app)));
+      await checkRestoredAccount(customerEmail, restoredRecord.reference, restoredRecord.ticket_id);
+      const readAdmin = await restoredSession(urls.admin, "/api/v1/admin", adminEmail);
+      const [adminOrder, tickets] = await Promise.all([readAdmin(`orders/${restoredRecord.reference}`), readAdmin("support")]);
+      if (adminOrder.reference !== restoredRecord.reference || adminOrder.stage !== "delivered" || adminOrder.paymentStatus !== "paid" ||
+          !tickets.some(ticket => ticket.id === restoredRecord.ticket_id && ticket.reference === adminOrder.reference && ticket.status === "resolved")) {
+        throw new Error("Restored records did not match across the admin API.");
+      }
+      console.log("Verified the restored customer account, paid order and resolved support ticket over HTTP.");
+    }
     stop();
   } else {
     console.log("\nDemo ready\n", publicUrls, "\nCredentials:", credentials);

@@ -1,32 +1,46 @@
 import { createHmac } from "node:crypto";
+import { orderDeliveryTime } from "../packages/ui/src/order-delivery-time.ts";
 
 const anonymous = body => body === null;
-const sessionHeaders = { Cookie: "__Secure-better-auth.session_token=invalid-smoke-session" };
+const setup = process.argv.includes("--setup");
+const expectedRelease = process.env.PILOT_EXPECTED_RELEASE;
+if ((setup || expectedRelease) && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(expectedRelease ?? "")) {
+  throw new Error("Set PILOT_EXPECTED_RELEASE to the deployed Git commit SHA before verifying a release.");
+}
+const accounts = [
+  ["Customer", "CUSTOMER", "BETTER_AUTH_URL", "/api/v1/auth", "__Secure-better-auth.session_token"],
+  ["Admin", "ADMIN", "ADMIN_AUTH_URL", "/api/v1/admin/auth", "__Secure-yespiz-admin.session_token"],
+  ["Restaurant", "RESTAURANT", "BUSINESS_AUTH_URL", "/api/v1/business/auth", "__Secure-yespiz-business.session_token"],
+];
 
 const checks = [
   ["Customer home", "BETTER_AUTH_URL", "/", 200],
-  ["Customer session proxy", "BETTER_AUTH_URL", "/api/v1/auth/session", 401, anonymous, sessionHeaders],
   ["Order database", "BETTER_AUTH_URL", "/api/v1/health", 200, body => body?.ok === true &&
-    (!process.env.PILOT_EXPECTED_RELEASE || (body.release === process.env.PILOT_EXPECTED_RELEASE && body.apiRelease === body.release))],
-  ["Payment configuration", "BETTER_AUTH_URL", "/api/v1/integrations/payments", 200, body => body?.enabled === true],
-  ["Connected checkout", "BETTER_AUTH_URL", "/api/v1/restaurants", 200, body =>
-    Array.isArray(body) && body.some(shop => shop.accepting === true && shop.paymentsAvailable === true) &&
-    body.every(shop => shop.demoPayment === false)],
-  ["Shared menu", "BETTER_AUTH_URL", "/api/v1/restaurants/yespizz/menu", 200, body => Array.isArray(body) && body.some(item => item.available)],
+    (!expectedRelease || (body.release === expectedRelease && body.apiRelease === body.release))],
+  [setup ? "Checkout disabled before provider setup" : "Stripe Test payment configuration", "BETTER_AUTH_URL", "/api/v1/integrations/payments", 200,
+    body => body?.enabled === !setup && body.stripeTestMode === !setup],
+  [setup ? "Restaurant endpoint with checkout disabled" : "Connected checkout", "BETTER_AUTH_URL", "/api/v1/restaurants", 200, body =>
+    Array.isArray(body) && body.length > 0 && body.every(shop => shop.demoPayment === false) &&
+    (setup ? body.every(shop => shop.paymentsAvailable === false) :
+      body.some(shop => shop.accepting === true && shop.paymentsAvailable === true))],
+  ["Shared menu", "BETTER_AUTH_URL", "/api/v1/restaurants/yespizz/menu", 200, body => Array.isArray(body) && (setup || body.some(item => item.available))],
   ["Admin entry", "ADMIN_AUTH_URL", "/", 200],
-  ["Admin session proxy", "ADMIN_AUTH_URL", "/api/v1/admin/auth/session", 401, anonymous, sessionHeaders],
   ["Restaurant entry", "BUSINESS_AUTH_URL", "/", 307],
-  ["Restaurant session proxy", "BUSINESS_AUTH_URL", "/api/v1/business/auth/session", 401, anonymous, sessionHeaders],
   ["Courier entry", "COURIER_PUBLIC_URL", "/", 200],
   ["Courier shift required", "COURIER_PUBLIC_URL", "/api/courier", 401, body => typeof body?.error === "string"],
 ];
 
-if (process.env.PILOT_EXPECTED_RELEASE) {
+for (const [label, , setting, prefix, cookieName] of accounts) {
+  checks.push([`${label} rejects an invalid session`, setting, `${prefix}/session`, 401, anonymous,
+    { Cookie: `${cookieName}=invalid-smoke-session` }]);
+}
+
+if (expectedRelease) {
   for (const [label, setting] of [
     ["Admin", "ADMIN_AUTH_URL"], ["Restaurant", "BUSINESS_AUTH_URL"], ["Courier", "COURIER_PUBLIC_URL"],
   ]) {
     checks.push([label + " running release", setting, "/api/release", 200,
-      body => body?.release === process.env.PILOT_EXPECTED_RELEASE]);
+      body => body?.release === expectedRelease]);
   }
 }
 
@@ -35,10 +49,14 @@ async function check([name, setting, path, expected, validate, headers]) {
   if (base.protocol !== "https:") throw new Error("HTTPS origin required.");
   const url = new URL(path, base);
   const response = await fetch(url, { redirect: "manual", headers, signal: AbortSignal.timeout(10_000) });
-  const release = process.env.PILOT_EXPECTED_RELEASE;
-  if (release && response.headers.get("x-yespizz-release") !== release) {
+  if (expectedRelease && response.headers.get("x-yespizz-release") !== expectedRelease) {
     await response.body?.cancel();
     throw new Error("The response did not come from the expected staging release.");
+  }
+  if ((path === "/api/release" || path === "/api/v1/health") &&
+      !response.headers.get("cache-control")?.split(",").some(directive => directive.trim().toLowerCase() === "no-store")) {
+    await response.body?.cancel();
+    throw new Error("The release endpoint must return Cache-Control: no-store.");
   }
   if (response.status !== expected) throw new Error(`Expected HTTP ${expected}, received ${response.status}.`);
   if (validate) {
@@ -59,6 +77,24 @@ async function check([name, setting, path, expected, validate, headers]) {
   return name;
 }
 
+if (process.argv.includes("--delivery")) {
+  const inside = process.env.PILOT_DELIVERY_POSTCODE;
+  const outside = process.env.PILOT_OUTSIDE_POSTCODE;
+  const minimum = process.env.PILOT_DELIVERY_MINIMUM_CENTS;
+  const fee = process.env.PILOT_DELIVERY_FEE_CENTS;
+  if (![inside, outside].every(value => /^[0-9]{4}$/.test(value ?? "")) || inside === outside ||
+      ![minimum, fee].every(value => /^[0-9]{1,6}$/.test(value ?? ""))) {
+    throw new Error("Provide distinct pilot delivery postcodes and approved minimum and fee in cents.");
+  }
+  const route = "/api/v1/delivery/availability?postalCode=";
+  checks.push(["Postcode within the pilot delivery area", "BETTER_AUTH_URL", route + inside, 200,
+    body => body?.minimum === Number(minimum) && body?.fee === Number(fee) &&
+      Number.isFinite(body.etaMinutes) && body.etaMinutes > 0 &&
+      (body.scheduledAt === null || (typeof body.scheduledAt === "string" && Date.parse(body.scheduledAt) > Date.now()))]);
+  checks.push(["Postcode outside the pilot delivery area", "BETTER_AUTH_URL", route + outside, 200,
+    body => body?.unavailable === true]);
+}
+
 const results = await Promise.allSettled(checks.map(check));
 for (const [index, result] of results.entries()) {
   if (result.status === "fulfilled") console.log(`PASS ${result.value}`);
@@ -67,12 +103,6 @@ for (const [index, result] of results.entries()) {
     process.exitCode = 1;
   }
 }
-const accounts = [
-  ["Customer", "CUSTOMER", "BETTER_AUTH_URL", "/api/v1/auth", "__Secure-better-auth.session_token"],
-  ["Admin", "ADMIN", "ADMIN_AUTH_URL", "/api/v1/admin/auth", "__Secure-yespiz-admin.session_token"],
-  ["Restaurant", "RESTAURANT", "BUSINESS_AUTH_URL", "/api/v1/business/auth", "__Secure-yespiz-business.session_token"],
-];
-
 async function verifySession([label, role, setting, prefix, cookieName]) {
   const email = process.env[`PILOT_${role}_EMAIL`]?.trim();
   const password = process.env[`PILOT_${role}_PASSWORD`];
@@ -90,19 +120,20 @@ async function verifySession([label, role, setting, prefix, cookieName]) {
   await login.body?.cancel();
   if (!login.ok) throw new Error(`Sign-in returned HTTP ${login.status}.`);
   const cookie = login.headers.getSetCookie().find(header => header.startsWith(cookieName + "="));
-  if (!cookie || !/;\s*secure(?:;|$)/i.test(cookie) || !/;\s*httponly(?:;|$)/i.test(cookie) ||
-      /;\s*domain=/i.test(cookie) || !/;\s*path=\/(?:;|$)/i.test(cookie)) {
-    throw new Error("Expected a Secure, HttpOnly, host-only session cookie with Path=/.");
+  const pair = cookie?.split(";")[0];
+  if (!pair || pair.length <= cookieName.length + 1 || !/;\s*secure(?:;|$)/i.test(cookie) || !/;\s*httponly(?:;|$)/i.test(cookie) ||
+      /;\s*domain=/i.test(cookie) || !/;\s*path=\/(?:;|$)/i.test(cookie) || !/;\s*samesite=(?:lax|strict)(?:;|$)/i.test(cookie)) {
+    throw new Error("Expected a nonempty Secure, HttpOnly, host-only session cookie with Path=/ and SameSite=Lax or Strict.");
   }
-  const session = await request("/session", { headers: { Cookie: cookie.split(";")[0] } });
+  const session = await request("/session", { headers: { Cookie: pair } });
   const body = await session.json().catch(() => null);
   if (!session.ok || body?.user?.email?.toLowerCase() !== email.toLowerCase()) {
     throw new Error(`Session did not match the signed-in account (HTTP ${session.status}).`);
   }
-  return { base, prefix: prefix.slice(0, -5), cookie: cookie.split(";")[0] };
+  return { base, prefix: prefix.slice(0, -5), cookie: pair };
 }
 
-const orderCheck = ["--order", "--stripe-refund", "--courier-location"].some(flag => process.argv.includes(flag));
+const orderCheck = ["--order", "--configured-order", "--stripe-payment", "--stripe-refund", "--courier-location"].some(flag => process.argv.includes(flag));
 const streamCheck = process.argv.includes("--stream");
 if (process.argv.includes("--sessions") || orderCheck || streamCheck) {
   const sessions = await Promise.allSettled(accounts.map(verifySession));
@@ -212,6 +243,34 @@ async function verifyOrder(sessions) {
       throw new Error(`${accounts[index]?.[0] ?? "Courier"} did not return the expected order, stage, payment status and EUR total.`);
     }
   }
+  if (["ready", "out_for_delivery"].includes(stage)) {
+    const expected = orderDeliveryTime(orders[0]);
+    for (const [index, order] of orders.slice(1, accounts.length).entries()) {
+      if (orderDeliveryTime(order) !== expected) {
+        throw new Error(`${accounts[index + 1][0]} did not agree with the customer delivery estimate.`);
+      }
+    }
+    if (orders[accounts.length]?.deliveryEstimate !== expected) {
+      throw new Error("Courier did not agree with the customer delivery estimate.");
+    }
+    console.log("PASS Customer, admin, restaurant and courier agree on the active delivery estimate.");
+  }
+  if (process.argv.includes("--configured-order")) {
+    const configuration = line => JSON.stringify([line.size ?? null, line.toppings, line.removed]);
+    const lineSignature = lines => JSON.stringify(lines.map(line => [line.id, line.name, line.quantity, line.unitPrice,
+      configuration(line), line.baseAllergens ?? []]));
+    const lines = receipt.lines;
+    if (!Array.isArray(lines) || !lines.some((line, index) => lines.slice(index + 1).some(other =>
+      line.id === other.id && configuration(line) !== configuration(other)))) {
+      throw new Error("The receipt must contain two distinct configurations of the same product.");
+    }
+    for (const [index, order] of orders.slice(0, accounts.length).entries()) {
+      if (!Array.isArray(order.lines) || lineSignature(order.lines) !== lineSignature(lines)) {
+        throw new Error(`${accounts[index][0]} did not match the receipt's order lines and configurations.`);
+      }
+    }
+    console.log("PASS Customer, admin and restaurant agree on the configured lines and recorded base allergens.");
+  }
   if (process.argv.includes("--courier-location")) {
     if (stage !== "out_for_delivery") throw new Error("Courier location verification requires an out_for_delivery order.");
     function matchingLocation(tracked, courier) {
@@ -233,6 +292,36 @@ async function verifyOrder(sessions) {
     if (!matches) throw new Error("Customer and courier did not return the same recent location update.");
     console.log("PASS Customer and courier agree on the latest location update and routing status.");
   }
+  let stripePaymentIntent;
+  if (process.argv.includes("--stripe-payment")) {
+    const id = process.env.PILOT_STRIPE_CHECKOUT_SESSION_ID;
+    const key = process.env.PILOT_STRIPE_READ_KEY;
+    if (!["paid", "refunded"].includes(payment) || !/^cs_test_[a-z0-9]+$/i.test(id ?? "") || !/^rk_test_[a-z0-9]+$/i.test(key ?? "")) {
+      throw new Error("Set the Stripe Test checkout session ID and restricted read key and use a paid or refunded checkpoint.");
+    }
+    const response = await fetch("https://api.stripe.com/v1/checkout/sessions/" + id, {
+      headers: { Authorization: "Bearer " + key },
+      redirect: "error", signal: AbortSignal.timeout(10000),
+    }).catch(() => { throw new Error("Could not connect to Stripe Test."); });
+    const checkout = await response.json().catch(() => null);
+    if (!response.ok || checkout?.id !== id || checkout.livemode !== false || checkout.mode !== "payment" ||
+        checkout.client_reference_id !== reference || checkout.metadata?.reference !== reference ||
+        checkout.status !== "complete" || checkout.payment_status !== "paid" || checkout.amount_total !== total || checkout.currency !== "eur" ||
+        !/^pi_[a-z0-9]+$/i.test(checkout.payment_intent ?? "")) {
+      throw new Error(`Stripe Test checkout did not match the paid order and EUR total (HTTP ${response.status}).`);
+    }
+    const customerOrigin = new URL(process.env.BETTER_AUTH_URL).origin;
+    const success = new URL(`/orders/${encodeURIComponent(reference)}`, customerOrigin);
+    success.searchParams.set("payment", "return");
+    const cancel = new URL("/payment", customerOrigin);
+    cancel.searchParams.set("resume", reference);
+    cancel.searchParams.set("payment", "cancelled");
+    if (checkout.success_url !== success.href || checkout.cancel_url !== cancel.href) {
+      throw new Error("Stripe Test checkout return URLs did not match the customer origin and order.");
+    }
+    stripePaymentIntent = checkout.payment_intent;
+    console.log("PASS Stripe Test checkout matches the paid order, EUR total, and both return URLs.");
+  }
   if (process.argv.includes("--stripe-refund")) {
     const id = process.env.PILOT_STRIPE_REFUND_ID;
     const key = process.env.PILOT_STRIPE_READ_KEY;
@@ -245,7 +334,8 @@ async function verifyOrder(sessions) {
     }).catch(() => { throw new Error("Could not connect to Stripe Test."); });
     const refund = await response.json().catch(() => null);
     if (!response.ok || refund?.id !== id || refund.metadata?.reference !== reference ||
-        refund.status !== "succeeded" || refund.amount !== total || refund.currency !== "eur") {
+        refund.status !== "succeeded" || refund.amount !== total || refund.currency !== "eur" ||
+        (stripePaymentIntent && refund.payment_intent !== stripePaymentIntent)) {
       throw new Error(`Stripe Test refund did not match the order and EUR total (HTTP ${response.status}).`);
     }
     console.log("PASS Stripe Test refund matches the order and EUR total.");

@@ -11,6 +11,8 @@
     "show": "Show",
     "hide": "Hide",
     "submit": "Sign in",
-    "unavailable": "Admin sign-in is not configured."
+    "unavailable": "Sign-in is currently unavailable. Please try again.",
+    "invalidCredentials": "Check your email and password and try again.",
+    "forgotPassword": "Forgot password?"
   }
 }

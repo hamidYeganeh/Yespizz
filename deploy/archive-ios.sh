@@ -1,0 +1,31 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 3 ]; then
+  echo 'Usage: sh deploy/archive-ios.sh <absolute-output-directory> <ExportOptions.plist> <build-number>' >&2
+  exit 64
+fi
+
+output=$1
+options=$2
+build_number=$3
+case "$output" in /*) ;; *) echo 'Use an absolute output directory.' >&2; exit 64 ;; esac
+case "$options" in /*) ;; *) options="$(pwd)/$options" ;; esac
+case "$build_number" in ''|0*|*[!0-9]*) echo 'Use a positive integer build number.' >&2; exit 64 ;; esac
+if [ ! -r "$options" ]; then echo 'ExportOptions.plist is unreadable.' >&2; exit 66; fi
+command -v xcodebuild >/dev/null
+: "${YESPIZZ_IOS_TEAM_ID:?Set the Apple Developer team ID for this archive}"
+
+cd "$(dirname "$0")/.."
+node scripts/native-origin.mjs
+mkdir "$output"
+npm run ios:sync:connected -w application
+archive="$output/Yespizz.xcarchive"
+xcodebuild -project apps/application/ios/App/App.xcodeproj -scheme App -configuration Release \
+  -destination 'generic/platform=iOS' -archivePath "$archive" CURRENT_PROJECT_VERSION="$build_number" \
+  DEVELOPMENT_TEAM="$YESPIZZ_IOS_TEAM_ID" archive
+bundle="$archive/Products/Applications/App.app"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$bundle/Info.plist")" = "$build_number"
+node scripts/check-native-package.mjs < "$bundle/capacitor.config.json"
+codesign --verify --deep --strict "$bundle"
+xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$options" -exportPath "$output/export"

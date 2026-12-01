@@ -4,6 +4,7 @@ import { withCommerce, findOrder, saveOrder, transition, CommerceError, type Ord
 import { settleDelivery } from "./commerce-payment";
 import { sendOrderPush } from "./commerce-push";
 import { courierEta } from "./commerce-routing";
+import { orderDeliveryTime } from "./order-delivery-time";
 
 const hash=(value:string)=>createHash("sha256").update(value).digest("hex");
 export function shiftCode(owner:string,id:string) {
@@ -63,7 +64,8 @@ export function plan(owner:string,courier:string,confirm?:string[]) {
 export function jobs(owner:string,courier:string) {
   return withCommerce(db=>db.prepare("SELECT reference FROM commerce_orders WHERE owner=? AND courierId=? AND stage IN ('ready','out_for_delivery') ORDER BY date").all(owner,courier).map(row=>{
     const o=findOrder(db,String(row.reference))!;
-    return {reference:o.reference,address:o.address,stage:o.stage,phone:o.phone,total:o.total,currency:o.currency,locationUpdatedAt:o.courierLocation?.at,routingAvailable:o.courierLocation?.routingAvailable};
+    return {reference:o.reference,address:o.address,stage:o.stage,phone:o.phone,total:o.total,currency:o.currency,
+      deliveryEstimate: orderDeliveryTime(o), locationUpdatedAt:o.courierLocation?.at,routingAvailable:o.courierLocation?.routingAvailable};
   }));
 }
 export async function updateCourierLocation(token: string, reference: string, lat: unknown, lng: unknown) {

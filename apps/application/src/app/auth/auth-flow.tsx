@@ -1,6 +1,7 @@
 "use client";
 
 import { signInReturn, withSignInReturn } from "@/lib/sign-in-return";
+import { authRetryMessage } from "@repo/i18n/auth-retry";
 
 import { Button, Input, Label, Separator, TextField } from "@heroui/react";
 import { Effects } from "@animate-ui/react/primitives/effects/effect";
@@ -19,12 +20,6 @@ import "./auth.css";
 import "./one-time-code.css";
 
 type Step = "welcome" | "methods" | "email" | "password" | "signin" | "verify" | "phone" | "forgot" | "reset";
-
-async function authRequest(action:string, body:Record<string,string>) {
-  const response=await fetch("/api/v1/auth/"+action,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
-  if (!response.ok) throw new Error((await response.json().catch(()=>({}))).message || "Authentication failed.");
-  return {error:null};
-}
 
 function Wordmark() {
   return <Image className="auth-wordmark" src="/auth/wordmark.png" alt="Yespiz" width={331} height={90} priority />;
@@ -78,6 +73,21 @@ function PasswordStep({ finish, busy, children, ready = true }: { children?: Rea
 export default function AuthFlow({ oauthFailed = false, initialStep = "welcome" }: { oauthFailed?: boolean; initialStep?: Step }) {
   const router = useRouter();
   const german = useLocale().startsWith("de");
+  async function authRequest(action: string, body: Record<string, string>) {
+    const response = await fetch("/api/v1/auth/" + action, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (response.status === 429) {
+      throw new Error(authRetryMessage(response.headers.get("Retry-After"), german));
+    }
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({}));
+      throw new Error(result.message || "Authentication failed.");
+    }
+    return { error: null };
+  }
   const [step, setStep] = useState<Step>(oauthFailed ? "methods" : initialStep);
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -89,8 +99,9 @@ export default function AuthFlow({ oauthFailed = false, initialStep = "welcome" 
     if (oauthFailed) sileo.error({ title: "Sign-in was cancelled or could not be completed." });
   }, [oauthFailed]);
   const [busy, setBusy] = useState(false);
+  const [requestError, setRequestError] = useState("");
   function move(next: Step, back = false) {
-
+    setRequestError("");
     const paths = { email: "/auth/sign-up", signin: "/auth/sign-in", forgot: "/auth/forgot-password", password: "/auth/set-password?setup=1", methods: "/auth/methods" };
     if (next in paths && next !== initialStep && (next !== "methods" || initialStep !== "welcome")) {
       const destination = withSignInReturn(paths[next as keyof typeof paths], signInReturn());
@@ -106,11 +117,13 @@ export default function AuthFlow({ oauthFailed = false, initialStep = "welcome" 
   async function request(operation: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
-
+    setRequestError("");
     try {
       await operation();
     } catch (cause) {
-      sileo.error({ title: cause instanceof Error ? cause.message : "Authentication failed. Please try again." });
+      setRequestError(cause instanceof Error ? cause.message : german
+        ? "Die Anfrage konnte nicht abgeschlossen werden. Versuche es erneut."
+        : "Could not complete the request. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -172,6 +185,7 @@ export default function AuthFlow({ oauthFailed = false, initialStep = "welcome" 
           
           <div className="auth-divider">{german ? "oder" : "or"}</div>
           <Button className="auth-primary" onPress={() => move("email")}>{german ? "Mit E-Mail fortfahren" : "Continue with email"}</Button>
+          <div role="status">{requestError && <p>{requestError}</p>}</div>
         </div>
       </section>}
       {content && <section className="auth-screen auth-register" data-step={step}>
@@ -250,6 +264,7 @@ export default function AuthFlow({ oauthFailed = false, initialStep = "welcome" 
             {step === "signin" ? (german ? "Anmelden" : "Sign in") : (german ? "Weiter" : "Next")}
           </Button></footer>
         </form>}
+        <div role="status">{requestError && <p>{requestError}</p>}</div>
       </section>}
     </PageTransition>
   </main>;

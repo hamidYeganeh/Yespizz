@@ -4,15 +4,14 @@ import { ScrollFade } from "@animate-ui/react/primitives/effects/scroll-fade";
 import { Button, Card, SearchField, Skeleton, Spinner } from "@heroui/react";
 import { Icon } from "@repo/icons";
 import { PageTransition } from "../components/page-transition";
-import { MenuCard } from "./menu-card";
+import { LiveMenuCard, MenuCard } from "./menu-card";
 import { BackLink } from "../components/back-link";
 import { useTranslations } from "next-intl";
 import { startTransition, useEffect, useState } from "react";
 import { menu } from "./[id]/catalog";
 import { defaults, groups, offers, toggle, type Group } from "./menu-filters";
 import { useLiveCatalogState } from "./live-catalog";
-import Link from "next/link";
-import { useFormatter, useLocale } from "next-intl";
+import { useLocale } from "next-intl";
 
 type Screen = "list" | "search" | "results" | "filters";
 const recentKeys = ["italian", "burger", "salad", "vegetarian", "dessert", "pancakes"] as const;
@@ -21,7 +20,6 @@ const groupKeys = Object.keys(groups) as Group[];
 export function MenuBrowser({ openSearch, recommended, initialQuery, promo, category }: { openSearch: boolean; recommended: boolean; initialQuery: string; promo: boolean; category: string }) {
   const t = useTranslations("Application.browse");
   const dish = useTranslations("Application.menu");
-  const format = useFormatter();
   const german = useLocale().startsWith("de");
   const soldOut = german ? "Derzeit nicht verfügbar" : "Currently unavailable";
   const { items: live, failed, retry } = useLiveCatalogState(true);
@@ -143,11 +141,7 @@ export function MenuBrowser({ openSearch, recommended, initialQuery, promo, cate
         </div>}
         <div className="browse-list" aria-busy={loading || loadingMenu}>{loading || loadingMenu ? [0,1,2].map(i => <Skeleton key={i} className="h-28 rounded-3xl" />) : <>
           {entries.map(item => <MenuCard key={item.id} item={item} />)}
-          {liveItems.map(item => {
-            const presentation = menu.find(entry => entry.id === item.id);
-            return presentation ? <MenuCard key={item.id} item={{ ...presentation, price: item.price / 100 }} availability={item.available ? undefined : soldOut} /> :
-              <Card key={item.id}><Card.Content><Link href={`/menu/${encodeURIComponent(item.id)}`}><strong>{item.name ?? item.id}</strong> · {format.number(item.price / 100, { style: "currency", currency: "EUR" })}{!item.available && ` · ${soldOut}`}</Link></Card.Content></Card>;
-          })}
+          {liveItems.map(item => <LiveMenuCard key={item.id} item={item} availability={item.available ? undefined : soldOut} />)}
         </>}
           {!loading && !failed && (offline || live !== null) && !entries.length && !liveItems.length && <div className="list-empty" role="status"><img src="/empty/search.webp" alt="" />{t("noResults")}</div>}
         </div>

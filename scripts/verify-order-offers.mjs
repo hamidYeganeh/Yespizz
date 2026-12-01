@@ -44,11 +44,11 @@ const { matchesRequestOrigin } = await import("../packages/staff/api-client.ts")
 const { addConfiguredLine, addConfiguredLines, readConfiguredBasket } = await import("../apps/application/src/app/payment/cart.ts");
 const shops = ["alpha", "beta"].map(owner => ({ owner, latitude: 48.2, longitude: 16.3 }));
 
-function seed(reference, pending = false) {
+function seed(reference, pending = false, baseAllergens) {
   withCommerce(db => {
     const order = insertOrder(db, {
       reference, owner: "yespizz", shopper: "test", guest: "",
-      lines: [{ id: "2", name: "Margherita", quantity: 1, unitPrice: 1700, toppings: [], removed: [] }],
+      lines: [{ id: "2", name: "Margherita", quantity: 1, unitPrice: 1700, toppings: [], removed: [], baseAllergens }],
       subtotal: 1700, discount: 0, deliveryFee: 0, total: 1700, currency: "eur", etaMinutes: 40,
       address: { line: "Test", city: "Vienna", postalCode: "1010" },
     });
@@ -269,6 +269,7 @@ try {
   assert.deepEqual(customizedQuote.lines.map(line => line.unitPrice), [2450, 1900]);
   assert.deepEqual(customizedQuote.lines[0].toppings, ["extra-cheese"]);
   assert.deepEqual(customizedQuote.lines[0].removed, ["basil"]);
+  assert.deepEqual(customizedQuote.lines.map(line => line.baseAllergens), [["Test allergen"], ["Test allergen"]]);
   await staffRequest(["toppings", "extra-cheese"], "PATCH", { available: false });
   assert.throws(() => quoteWithOffers(customized), { status: 409 });
   await staffRequest(["toppings", "extra-cheese"], "PATCH", { available: true });
@@ -341,6 +342,8 @@ try {
   assert.equal(withCommerce(db => findOrder(db, "payment")).paymentStatus, "refunded");
 
   seed("paused");
+  await assert.rejects(staffRequest(["orders", "paused", "status"], "PATCH", { stage: "rejected", reason: "   " }, "alpha", "kitchen"),
+    { status: 400, message: "Enter a reason." });
   await assert.rejects(staffRequest(["restaurant"], "PATCH", { accepting: false }, "alpha", "kitchen"), { status: 403 });
   await staffRequest(["restaurant"], "PATCH", { accepting: false }, "alpha", "manager");
   const updatedWhilePaused = await staffRequest(["restaurant"], "PATCH", { fee: 250 }, "alpha", "manager");
@@ -365,7 +368,8 @@ try {
   assert.ok(shops.some(shop => shop.owner === claimed.owner));
   assert.equal(claimed.stage, "preparing");
 
-  seed("stock");
+  seed("stock", false, customizedQuote.lines[0].baseAllergens);
+  await staffRequest(["menu-items", "2"], "PATCH", { allergens: ["Updated test allergen"] });
   writeRecord("alpha", "menu-items", "2", { available: false });
   await assert.rejects(accept("stock", "alpha"), { status: 409 });
   assert.equal(withCommerce(db => findOrder(db, "stock")).owner, "yespizz");
@@ -434,6 +438,8 @@ try {
   writeRecord("system", "order-receipts", "stock", receiptRecord);
   const adminOrder = await staffRequest(["orders", "stock"], "GET");
   const restaurantOrder = await staffRequest(["orders", "stock"], "GET", undefined, "beta");
+  assert.deepEqual(restaurantOrder.lines[0].baseAllergens, ["Test allergen"]);
+  assert.deepEqual(adminOrder.lines[0].baseAllergens, ["Test allergen"]);
   assert.deepEqual(adminOrder.receipt, { sentAt: receiptRecord.sentAt, providerMessageId: receiptRecord.providerMessageId });
   assert.equal(Object.hasOwn(restaurantOrder, "receipt"), false);
   const adminOrders = await staffRequest(["orders"], "GET");
@@ -447,11 +453,14 @@ try {
   assert.equal(ticket.status, "resolved");
   assert.equal(ticket.messages.at(-1).text, "Resolved");
   assert.equal(ticketFor("handoff-question", "customer:other"), null);
-  const report = spawnSync(process.execPath, [
+  const reportArgs = [
     fileURLToPath(new URL("./pilot-order-report.mjs", import.meta.url)),
     new Date(Date.now() - 3_600_000).toISOString(),
     new Date(Date.now() + 3_600_000).toISOString(),
-  ], { encoding: "utf8" });
+  ];
+  const report = spawnSync(process.execPath, reportArgs, {
+    encoding: "utf8", env: { ...process.env, PILOT_EXCLUDE_ORDER_REFERENCES: "" },
+  });
   assert.equal(report.status, 0, report.stderr);
   const metrics = JSON.parse(report.stdout);
   assert.equal(metrics.delivered, 1);
@@ -460,6 +469,15 @@ try {
   assert.equal(metrics.deliveryByOriginalTargetRate, 1);
   assert.equal(metrics.created - metrics.paymentConfirmed, 1);
   assert.ok(metrics.meanMinutesToAccept >= 0);
+  const filteredReport = spawnSync(process.execPath, reportArgs, {
+    encoding: "utf8", env: { ...process.env, PILOT_EXCLUDE_ORDER_REFERENCES: "stock, stock" },
+  });
+  assert.equal(filteredReport.status, 0, filteredReport.stderr);
+  const filtered = JSON.parse(filteredReport.stdout);
+  assert.equal(filtered.excludedReferenceCount, 1);
+  assert.equal(filtered.created, metrics.created - 1);
+  assert.equal(filtered.delivered, 0);
+  assert.equal(filtered.deliveryByOriginalTargetRate, null);
   const delivered = withCommerce(db => findOrder(db, "stock"));
   const payable = { ...delivered, sharedPayout: true, paymentIntent: "pi_settlement" };
   withCommerce(db => saveOrder(db, payable), true);

@@ -11,7 +11,7 @@ export YESPIZZ_RUNNING_RELEASE
 case "${1:-}" in
   api)
     if [ ! -s apps/api/dist/main.js ]; then echo "Missing NestJS build output." >&2; exit 78; fi
-    exec npm run start:prod -w api ;;
+    PORT=7038 HOST=127.0.0.1 VERCEL= exec npm run start:prod -w api ;;
   application|admin|business|courier)
     if [ ! -s "apps/$1/.next/BUILD_ID" ]; then echo "Missing Next.js build output for $1." >&2; exit 78; fi
     exec npm run start -w "$1" -- --hostname 127.0.0.1 ;;

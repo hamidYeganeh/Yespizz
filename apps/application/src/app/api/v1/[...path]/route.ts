@@ -58,7 +58,9 @@ async function handle(request: Request, path: string[]) {
     return { ok: true, release, apiRelease };
   }
   if (collection === "integrations" && id === "push" && !action && method === "GET") return { android: pushAvailable("android"), ios: pushAvailable("ios") };
-  if (collection === "integrations" && id === "payments" && !action && method === "GET") return { enabled: paymentsAvailable() };
+  if (collection === "integrations" && id === "payments" && !action && method === "GET") {
+    return { enabled: paymentsAvailable(), stripeTestMode: /^(?:sk|rk)_test_/.test(process.env.STRIPE_SECRET_KEY ?? "") };
+  }
   if (collection === "locations" && id === "suggestions" && !action && method === "POST") return placeSuggestions(inputText((await jsonBody(request)).query, 150));
   if (collection === "locations" && id === "places" && action && method === "GET") return placeDetails(action);
   if (collection === "restaurants" && method === "GET") {
@@ -118,7 +120,7 @@ async function handle(request: Request, path: string[]) {
       if (!paymentsAvailable()) throw new CommerceError(503, "Checkout is temporarily unavailable.");
       input.owner = "yespizz";
       const { price, eligible } = quoteWithOffers(input);
-      if (price.total !== input.expectedTotal) throw new CommerceError(409, "The total changed. Review the new price before paying.");
+      if (price.total !== input.expectedTotal) throw new CommerceError(409, "The total changed. Review the new price before paying.", "CHECKOUT_TOTAL_CHANGED");
       return withCommerce(db => {
         const existing = findOrder(db, input.reference);
         if (existing) return verify(existing);

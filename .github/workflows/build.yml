@@ -42,10 +42,44 @@ jobs:
           sh deploy/prepare-release.sh
           test "$(cat .release-id)" = "$GITHUB_SHA"
       - run: npm run check-types -w @repo/ui
-      - run: node --test packages/staff/store.test.mjs apps/application/src/lib/auth.test.mjs
+      - name: Check types for the four apps and API
+        run: |
+          set -eu
+          for app in application admin business courier; do
+            npm exec --workspace "$app" -- tsc --noEmit
+          done
+          npm exec --workspace api -- tsc --noEmit -p tsconfig.build.json
+      - run: node --test packages/staff/store.test.mjs apps/application/src/lib/auth.test.mjs scripts/monitor-orders.test.mjs
       - run: npm run test -w api
       - run: npm run test:e2e -w api
       - run: node --experimental-transform-types scripts/verify-order-offers.mjs
+      - name: Rehearse SQLite backup and recovery
+        run: node scripts/verify-sqlite-recovery.mjs
+      - name: Rehearse release selection and rollback
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d)"
+          for entry in first second; do
+            release="$scratch/$entry"
+            for app in application admin business courier; do
+              mkdir -p "$release/apps/$app/.next"
+              printf 'fixture\n' > "$release/apps/$app/.next/BUILD_ID"
+            done
+            mkdir -p "$release/apps/api/dist"
+            printf 'fixture\n' > "$release/apps/api/dist/main.js"
+          done
+          printf '%040d\n' 1 > "$scratch/first/.release-id"
+          printf '%040d\n' 2 > "$scratch/second/.release-id"
+          sh deploy/select-release.sh "$scratch/current" "$scratch/first"
+          test "$(readlink "$scratch/current")" = "$scratch/first"
+          sh deploy/select-release.sh "$scratch/current" "$scratch/second"
+          test "$(readlink "$scratch/current")" = "$scratch/second"
+          mkdir "$scratch/incomplete"
+          cp "$scratch/second/.release-id" "$scratch/incomplete/.release-id"
+          if sh deploy/select-release.sh "$scratch/current" "$scratch/incomplete"; then exit 1; fi
+          test "$(readlink "$scratch/current")" = "$scratch/second"
+          sh deploy/select-release.sh "$scratch/current" "$scratch/first"
+          test "$(readlink "$scratch/current")" = "$scratch/first"
       - name: Verify the staging launch script
         run: |
           sh -n deploy/start-service.sh
@@ -75,16 +109,20 @@ jobs:
           done
           cat > npm <<'EOF'
           #!/bin/sh
+          set -eu
           printf '%s\n' "$YESPIZZ_RUNNING_RELEASE"
           test "$1" = run && test "$3" = -w && test "$4" = "$EXPECTED_APP"
+          if [ "$EXPECTED_APP" = api ]; then
+            test "$PORT" = 7038 && test "$HOST" = 127.0.0.1 && test -z "$VERCEL"
+          fi
           EOF
           chmod +x npm
           export PATH="$scratch:$PATH"
           for app in api application admin business courier; do
-            output="$(EXPECTED_APP="$app" sh "$launcher" "$app")"
+            output="$(PORT=9300 HOST=0.0.0.0 VERCEL=1 EXPECTED_APP="$app" sh "$launcher" "$app")"
             test "$output" = "$(cat .release-id)"
           done
-      - run: node scripts/demo.mjs --verify --verify-built
+      - run: node scripts/demo.mjs --verify --verify-built --verify-restore
         timeout-minutes: 8
 
   ios-build:
@@ -101,6 +139,7 @@ jobs:
       - run: npm run ios:sync:connected -w application
         env:
           CAPACITOR_SERVER_URL: https://build-test.example.invalid
+          YESPIZZ_NATIVE_BUILD_CHECK: '1'
       - run: xcodebuild -project apps/application/ios/App/App.xcodeproj -scheme App -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
       - name: Compile connected iOS Release for devices
         if: github.event_name == 'workflow_dispatch'
@@ -132,6 +171,7 @@ jobs:
             origin_input: courier_origin
     env:
       CAPACITOR_SERVER_URL: ${{ github.event_name != 'workflow_dispatch' && 'https://build-test.example.invalid' || inputs[matrix.origin_input] }}
+      YESPIZZ_NATIVE_BUILD_CHECK: ${{ github.event_name != 'workflow_dispatch' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -194,6 +234,13 @@ jobs:
           bash gradlew --no-daemon bundleRelease
           unzip -p app/build/outputs/bundle/release/app-release.aab base/assets/capacitor.config.json | node ../../../scripts/check-native-package.mjs
           jarsigner -J-Duser.language=en -verify app/build/outputs/bundle/release/app-release.aab | grep -Fx 'jar verified.'
+          expected_cert=$(keytool -exportcert -rfc -keystore "$ANDROID_KEYSTORE_PATH" -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD)
+          signed_cert=$(keytool -printcert -rfc -jarfile app/build/outputs/bundle/release/app-release.aab |
+            awk '/-----BEGIN CERTIFICATE-----/ && !seen { copy=1; seen=1 } copy { print } /-----END CERTIFICATE-----/ { copy=0 }')
+          if [[ -z "$signed_cert" || "$signed_cert" != "$expected_cert" ]]; then
+            echo "The bundle signer does not match the configured upload certificate."
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch' && inputs.signed_customer_bundle && matrix.app == 'application'
         with:

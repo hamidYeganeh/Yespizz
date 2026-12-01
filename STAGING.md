@@ -2,6 +2,8 @@
 
 For local HTTP regression testing, run the demo launcher with fresh databases, then run `node scripts/verify-demo-http.mjs <path-to-demo.json>` using the credentials file it prints. The runner requires loopback origins and demo payment mode.
 
+The CI command `node scripts/demo.mjs --verify --verify-built --verify-restore` also backs up the completed test run, restores it into a separate directory and checks the relationship between the customer account, paid order and resolved support ticket in the restored databases.
+
 Run the four Next.js apps and NestJS on the same persistent host. Use separate Vercel front-door projects for staging so existing domains can keep serving their current deployments. Each staging project needs a catch-all external rewrite from `/:path*` to the corresponding host HTTPS origin followed by `/:path*`. Route customer, admin, restaurant and courier traffic to ports 7031, 7032, 7033 and 7034 through the host reverse proxy. Keep NestJS on loopback port 7038. Disable proxy buffering on the restaurant order stream.
 
 Generate each front-door project's `vercel.json` with `node scripts/vercel-front-door.mjs <workspace> <host-https-origin> <public-vercel-https-origin>`. The generator prints the configuration and does not deploy it. Use the matching upstream for each workspace. The upstream hostname must differ from the public Vercel hostname to avoid redirecting proxy traffic back to the front door.
@@ -18,7 +20,7 @@ On Linux with systemd, build each release under its own directory and point `/op
 - Leave `COMMERCE_DATABASE_URL` and `COMMERCE_POSTGRES_URL` unset in this topology so public content reads the same SQLite records the panels write. Do not enable local demo checkout or the offline build flag.
 - Set Stripe Test credentials and register the customer webhook on the front-door domain. Configure test email delivery and any approved map or push integrations. Give the staging database its own storage directory.
 
-Run `node --env-file=/etc/yespizz/staging.env scripts/check-staging.mjs` before starting staging. The check reports variable names and configuration problems without printing values. The systemd unit repeats the check as the service account. Create the writable data directory before starting any instance. A passing check validates local configuration. Provider access and the four public endpoints are verified during the staging smoke test.
+Run `node --env-file=/etc/yespizz/staging.env scripts/check-staging.mjs` before starting staging. The check reports variable names and configuration problems without printing values. The systemd unit repeats the check as the service account. Create the writable data directory before starting any instance. For initial host and domain setup, both Stripe settings and both email settings may be left empty. Checkout stays unavailable until Stripe Test is configured, and pilot acceptance still requires Stripe and email verification. The check rejects partial provider configuration and Stripe Live keys.
 
 For a coordinated restore rehearsal, pause writes across all five services and run `node scripts/backup-sqlite.mjs /secure/backups/pilot-YYYY-MM-DD` with the four absolute database paths set. The destination must be a new directory. Only use snapshots containing `complete.json`, which is created after all copies pass SQLite's integrity check. Keep the parent directory restricted to the backup operator. Run `node scripts/restore-sqlite.mjs /secure/backups/pilot-YYYY-MM-DD /secure/rehearsal/pilot-YYYY-MM-DD`. Use a new directory. Start isolated processes with the four paths printed after verification succeeds. Discard the restore directory if the command fails. Verify a known account, order and support record, then compare their references and states. Keep the original files available for rollback.
 
@@ -28,17 +30,23 @@ Run `node --env-file=/etc/yespizz/staging.env scripts/smoke-staging.mjs` from ou
 
 Run `node scripts/monitor-orders.mjs` periodically with `ORDER_DATABASE_PATH` set on the persistent host. Wire exit code 1 to the on-call order alert and exit code 2 to a monitoring failure alert. Exit code 0 means the query succeeded and found no flagged orders. Output contains only counts grouped by order and payment status. The operator can inspect individual orders in the admin attention queue.
 
-For a pilot report, run `node scripts/pilot-order-report.mjs <start-ISO> <end-ISO>` against the dedicated pilot database. It reports orders created within the interval and their outcomes as of query time, including the share with confirmed payment and average time from payment confirmation to acceptance. Use separate pilot storage to keep local demo orders out of the report.
+For a pilot report, run `node scripts/pilot-order-report.mjs <start-ISO> <end-ISO>` against the dedicated pilot database. It reports orders created within the interval and their outcomes as of query time. Payment completion uses orders with a recorded payment session, a prior expired session, or confirmation as its denominator. Average acceptance time starts at payment confirmation and reports the number of orders with a valid timing sample. Set `PILOT_EXCLUDE_ORDER_REFERENCES` to the comma-separated order references from internal rehearsals on staging. Use separate pilot storage to keep local demo orders out of the report.
 
 The delivery measure compares completed deliveries with the initial target saved in the order. Scheduled orders use the booked time. Immediate orders use payment confirmation time plus the original estimated minutes. Later courier estimates do not change this baseline. Deliveries missing a usable target or completion event are excluded from the rate and remain visible in the total delivered count.
 
 Run the same smoke command with `--sessions` and supply `PILOT_CUSTOMER_EMAIL`, `PILOT_CUSTOMER_PASSWORD`, `PILOT_ADMIN_EMAIL`, `PILOT_ADMIN_PASSWORD`, `PILOT_RESTAURANT_EMAIL` and `PILOT_RESTAURANT_PASSWORD` in the runner environment. Use dedicated staging accounts. The command signs in through each public domain and checks the returned cookie and account identity. Keep these credentials separate from the shared service configuration.
 
+Before provider credentials are installed, run the smoke command with `--setup` and `PILOT_EXPECTED_RELEASE` set to the deployed SHA. This verifies that the four public routes reach the expected release and that both Stripe and demo checkout are disabled. Run the normal smoke command after configuring Stripe Test to verify paid checkout readiness.
+
 For an assigned, paid pilot order, add `--order` to the smoke command. Supply `PILOT_ORDER_REFERENCE`, `PILOT_ORDER_TOTAL_CENTS`, `PILOT_ORDER_STAGE` and the active test rider's `PILOT_COURIER_SHIFT_TOKEN` as runner secrets. Use `ready` or `out_for_delivery` to compare the order across all four interfaces. Re-run at `delivered` to check the three interfaces that retain completed orders. Use the Stripe Test amount in cents and keep the rider session token out of shared reports.
+
+For the customization exercise, place two configurations of the same product and add `--configured-order`. The check verifies both lines remain distinct and that the customer, admin and restaurant APIs agree with the receipt on quantities, prices, selected options and recorded base allergens.
 
 Add `--webhook` and supply `STRIPE_WEBHOOK_SECRET` to check that the public proxy preserves the POST body and Stripe signature header. It sends a probe with an event type that cannot update orders. Verify actual sender delivery and checkout events separately in Stripe Test.
 
 Add `--stream` to the session smoke command to check that the authenticated restaurant stream delivers its initial order snapshot and a heartbeat within fifteen seconds through the public proxy. During the pilot, also temporarily interrupt the stream and verify that the restaurant UI refreshes by polling and reconciles after reconnection.
+
+Add `--delivery` with `PILOT_DELIVERY_POSTCODE`, `PILOT_OUTSIDE_POSTCODE`, `PILOT_DELIVERY_MINIMUM_CENTS` and `PILOT_DELIVERY_FEE_CENTS` from the approved branch setup. Run during the test shift to verify that the public customer domain returns the approved amounts and the earliest available delivery, and that the outside postcode is unavailable.
 
 For connected Android pilot APKs, run the Build and test workflow manually with the customer and courier staging HTTPS origins. Download the two pilot APK artifacts from that workflow run. Each artifact name includes its app, run ID and attempt. Install them on test devices and record the workflow run alongside the order reference.
 
@@ -48,9 +56,13 @@ For an order owned by the pilot restaurant that was cancelled or rejected after 
 
 At the refunded checkpoint, add `--stripe-refund` and provide `PILOT_STRIPE_REFUND_ID` and a restricted Stripe Test key with refund read permission as `PILOT_STRIPE_READ_KEY` in the runner environment. The smoke check retrieves the refund and checks the order reference, success status, currency and full amount.
 
-Install `deploy/yespizz-order-monitor.service` and `deploy/yespizz-order-monitor.timer` in the systemd unit directory. Run `systemctl daemon-reload` and `systemctl enable --now yespizz-order-monitor.timer`. Forward monitor failures to the pilot on-call alert channel and verify receipt during the shift rehearsal. The unit logs grouped counts to the journal. Exit 1 means orders need attention. Exit 2 means the monitor could not read its database.
+At a paid checkpoint, add `--stripe-payment` with `PILOT_STRIPE_CHECKOUT_SESSION_ID` and a restricted Stripe Test key with Checkout Session read permission as `PILOT_STRIPE_READ_KEY`. The smoke check compares the Stripe checkout with the order reference, payment status, currency, amount and both customer return URLs. Use a Checkout Session created by the release under test. On the actual APK, also follow both return paths and verify that the expected screen opens with the correct order.
 
-Set `ORDER_ALERT_WEBHOOK` in the service environment to an HTTPS receiver that accepts the monitor JSON payload and returns a 2xx response. The monitor retries failed notifications and suppresses repeated identical reports until the counts change or recover. Verify delivery to the actual shift channel before accepting testers.
+At a refunded checkpoint, run `--stripe-payment --stripe-refund` together with a key that can read both resources. This also verifies that the refund belongs to the original Checkout Session's PaymentIntent.
+
+Install `deploy/yespizz-order-monitor.service` and `deploy/yespizz-order-monitor.timer` in the systemd unit directory. Run `systemctl daemon-reload` and `systemctl enable --now yespizz-order-monitor.timer`. Set `ORDER_ALERT_WEBHOOK` for order alerts. Forward service failures to the pilot on-call alert channel and verify receipt during the shift rehearsal. The unit logs grouped counts to the journal. Exit 1 means orders need attention and systemd records the run as successful. Exit 2 marks the service failed because the database query or alert delivery could not be confirmed.
+
+Set `ORDER_ALERT_WEBHOOK` in the service environment to an HTTPS receiver that accepts the monitor JSON payload and returns a 2xx response. The monitor retries failed notifications, suppresses repeated identical reports, and sends one `ok` report when a previously reported incident clears. Verify both alert and recovery delivery to the actual shift channel before accepting testers.
 
 While the pilot order is out for delivery, share location from the assigned device and add `--courier-location` to the order smoke check. It requires a location update within the last two minutes and compares its timestamp and routing status in the customer and courier responses.
 
@@ -64,6 +76,12 @@ During each host build, write the checked-out commit SHA followed by a newline t
 
 From a fresh checkout in a new release directory, run `sh deploy/prepare-release.sh`. It builds the connected web services and API and writes `.release-id` only after a successful build of the clean checkout. Switch the host's current release pointer only after this step passes.
 
+Use `sh deploy/select-release.sh /opt/yespizz/current <absolute-release-directory>` to validate the marker and all five build outputs and replace the pointer atomically on Linux. Record the previous directory the script prints. To roll back, select that directory with the same command, restart the five instances and verify `PILOT_EXPECTED_RELEASE` and open orders through the public domains.
+
+After switching, restart `yespizz@api.service` first and run `node /opt/yespizz/current/scripts/check-host-release.mjs --api-only`. Once the API reports the new release, restart the four frontend instances and run the same command without `--api-only`. It waits for the five loopback services to report the selected release. Then run the public smoke check with the same SHA.
+
 CI runs `node scripts/demo.mjs --verify --verify-built` after the staging build. This runs the production build output with fresh loopback-only demo databases and simulated payments. The staging preflight rejects the built-verification flag.
 
 For a signed customer AAB, supply `android_version_code` and `android_version_name` in the manual workflow. Choose a version code higher than the last one uploaded. Set `ios_build_number` to the intended device build number. CI compares it with the number embedded in the unsigned iOS app. Apple signing and TestFlight upload are performed separately.
+
+On a Mac with Xcode, the distribution certificate and its provisioning profile, set `CAPACITOR_SERVER_URL` to the customer staging origin and `YESPIZZ_IOS_TEAM_ID` to the Apple Developer team ID. Run `sh deploy/archive-ios.sh <new-absolute-output-directory> <ExportOptions.plist> <build-number>` using that team's App Store Connect export options. The script archives the app, checks its signature, build number and embedded HTTPS origin, and exports to the output directory. Upload the signed build to TestFlight after verifying it on a device and obtaining the owner's release approval.

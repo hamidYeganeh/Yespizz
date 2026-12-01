@@ -2,7 +2,7 @@
 
 import { Button, Input } from "@heroui/react";
 import { useFormatter, useLocale } from "next-intl";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { commerceApi } from "@/lib/commerce-client";
 
 type Availability = { minimum: number; fee: number; etaMinutes: number; scheduledAt: string | null } |
@@ -14,6 +14,7 @@ export function HomeDelivery() {
   const [postalCode, setPostalCode] = useState("");
   const [result, setResult] = useState<Availability | null>(null);
   const [pending, setPending] = useState(false);
+  const checking = useRef(false);
   const [failed, setFailed] = useState(false);
   const money = (cents: number) => fmt.number(cents / 100, { style: "currency", currency: "EUR" });
 
@@ -21,14 +22,21 @@ export function HomeDelivery() {
     <summary>{german ? "Lieferung zur Postleitzahl prüfen" : "Check delivery to your postcode"}</summary>
     <form onSubmit={async event => {
       event.preventDefault();
-      if (pending) return;
+      if (checking.current) return;
+      checking.current = true;
       setPending(true);
       setResult(null);
       setFailed(false);
       try {
-        setResult(await commerceApi<Availability>(`delivery/availability?postalCode=${encodeURIComponent(postalCode)}`));
+        const availability = await commerceApi<Availability>(`delivery/availability?postalCode=${encodeURIComponent(postalCode)}`,
+          "GET", undefined, AbortSignal.timeout(8000));
+        if (!availability || (!("unavailable" in availability) &&
+            ![availability.minimum, availability.fee, availability.etaMinutes].every(Number.isFinite))) {
+          throw new Error("Invalid delivery availability response");
+        }
+        setResult(availability);
       } catch { setFailed(true); }
-      finally { setPending(false); }
+      finally { checking.current = false; setPending(false); }
     }}>
       <label>{german ? "Postleitzahl" : "Postcode"}
         <Input autoComplete="postal-code" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} required

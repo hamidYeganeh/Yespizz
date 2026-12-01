@@ -102,6 +102,7 @@ export async function connectRestaurant(owner: string, origin: string) {
 }
 
 export async function startPayment(order: Order, requestOrigin: string) {
+  if (order.paymentStatus === "paid") return { url: null };
   if (localDemo()) {
     const url = new URL(`/orders/${encodeURIComponent(order.reference)}`, requestOrigin);
     if (!["127.0.0.1", "localhost"].includes(url.hostname) && url.origin !== process.env.YESPIZZ_MOBILE_DEMO_ORIGIN) {
@@ -126,8 +127,9 @@ export async function startPayment(order: Order, requestOrigin: string) {
     const current = await stripe<StripeSession>(`checkout/sessions/${encodeURIComponent(order.sessionId)}`);
     if (current.status === "open" && current.url) return { url: current.url };
     if (current.status !== "expired" && !(current.status === "complete" && order.paymentStatus === "failed")) return { url: null };
-    attempt = withCommerce(db => {
+    const nextAttempt = withCommerce(db => {
       const latest = findOrder(db, order.reference)!;
+      if (latest.paymentStatus === "paid") return null;
       if (latest.stage !== "pending_payment") throw new CommerceError(409, "This order is no longer awaiting payment.");
       if (latest.sessionId === order.sessionId) {
         latest.attempt++;
@@ -137,6 +139,8 @@ export async function startPayment(order: Order, requestOrigin: string) {
       }
       return latest.attempt;
     }, true);
+    if (nextAttempt === null) return { url: null };
+    attempt = nextAttempt;
   }
   if (connectEnabled() && order.owner !== "yespizz" && !order.destination) {
     const account = getRecord(order.owner, "stripe-connect", "account");
@@ -153,10 +157,13 @@ export async function startPayment(order: Order, requestOrigin: string) {
   const resultUrl = new URL(`/orders/${encodeURIComponent(order.reference)}`, origin);
   resultUrl.searchParams.set("payment", "return");
   if (!order.shopper) resultUrl.searchParams.set("access", order.accessToken);
+  const cancelUrl = new URL("/payment", origin);
+  cancelUrl.searchParams.set("resume", order.reference);
+  cancelUrl.searchParams.set("payment", "cancelled");
   const customer = order.shopper && stripeCustomer(order.shopper);
   const session = await stripe<StripeSession>("checkout/sessions", {
     mode: "payment", client_reference_id: order.reference, ...(customer ? { customer } : { customer_email: order.email }),
-    success_url: resultUrl.href, cancel_url: `${origin}/payment?resume=${encodeURIComponent(order.reference)}`,
+    success_url: resultUrl.href, cancel_url: cancelUrl.href,
     "line_items[0][quantity]": "1", "line_items[0][price_data][currency]": "eur",
     "line_items[0][price_data][unit_amount]": String(order.total),
     "line_items[0][price_data][product_data][name]": `Yespizz ${order.reference}`,
@@ -164,13 +171,14 @@ export async function startPayment(order: Order, requestOrigin: string) {
     ...(order.destination && { "payment_intent_data[transfer_data][destination]": order.destination,
       "payment_intent_data[application_fee_amount]": String(order.applicationFee ?? 0) }),
   }, `order-${order.reference}-${attempt}`);
-  withCommerce(db => {
+  return withCommerce(db => {
     const latest = findOrder(db, order.reference)!;
+    if (latest.paymentStatus === "paid") return { url: null };
     if (latest.stage !== "pending_payment" || latest.attempt !== attempt) throw new CommerceError(409, "Payment state changed. Refresh the order.");
     latest.sessionId = session.id;
     saveOrder(db, latest);
+    return { url: session.url };
   }, true);
-  return { url: session.url };
 }
 
 function locatePayment(session: StripeSession) {
