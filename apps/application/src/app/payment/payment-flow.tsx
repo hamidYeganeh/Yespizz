@@ -389,6 +389,7 @@ export function PaymentFlow() {
         return;
       }
       if (failure instanceof CommerceRequestError && failure.code === "DELIVERY_TIME_UNAVAILABLE") {
+        dismissPaymentResume();
         setConfirmedQuote(null);
         setAvailabilityAttempt(attempt => attempt + 1);
         show("delivery", true);
@@ -435,6 +436,15 @@ export function PaymentFlow() {
       setResume(reference);
       window.location.assign(destination.href);
     }
+  }
+
+  function dismissPaymentResume() {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("resume");
+    url.searchParams.delete("payment");
+    window.history.replaceState(window.history.state, "", url);
+    setResume("");
+    setReturnedWithoutPayment(false);
   }
 
   async function advance() {
@@ -541,14 +551,7 @@ export function PaymentFlow() {
             : "You left the payment page. Check your order status or resume payment."}</p>}
           <Button onPress={() => void handleOnline(() => pay(resume))} isDisabled={pending}>{german ? "Zahlung fortsetzen" : "Resume payment"}</Button>
           <ButtonLink href={`/orders/${encodeURIComponent(resume)}`}>{german ? "Bestellstatus prüfen" : "Check order status"}</ButtonLink>
-          <Button variant="outline" onPress={() => {
-            const url = new URL(window.location.href);
-            url.searchParams.delete("resume");
-            url.searchParams.delete("payment");
-            window.history.replaceState(null, "", url);
-            setResume("");
-            setReturnedWithoutPayment(false);
-          }}>{german ? "Schließen" : "Dismiss"}</Button>
+          <Button variant="outline" onPress={dismissPaymentResume}>{german ? "Schließen" : "Dismiss"}</Button>
         </Card>}
         <header aria-busy={pending}>
           <Button

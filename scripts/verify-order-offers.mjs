@@ -160,11 +160,16 @@ try {
     return Response.json({ id: "cs_test_" + started.length, status: sessionStatus, url: "https://checkout.stripe.com/fixture" });
   };
   try {
+    const unavailable = () => { throw Error("Delivery time unavailable"); };
+    await assert.rejects(startPayment(storedPayment(), "http://localhost:7031", unavailable), /Delivery time unavailable/);
+    assert.deepEqual(started, []);
     await startPayment(storedPayment(), "http://localhost:7031");
     assert.equal(storedPayment().sessionId, "cs_test_1");
-    await startPayment(storedPayment(), "http://localhost:7031");
+    await startPayment(storedPayment(), "http://localhost:7031", unavailable);
     assert.deepEqual(started, ["order-stripe-creation-0"]);
     sessionStatus = "expired";
+    await assert.rejects(startPayment(storedPayment(), "http://localhost:7031", unavailable), /Delivery time unavailable/);
+    assert.equal(storedPayment().sessionId, "cs_test_1");
     await startPayment(storedPayment(), "http://localhost:7031");
     assert.deepEqual(started, ["order-stripe-creation-0", "order-stripe-creation-1"]);
     assert.equal(storedPayment().sessionId, "cs_test_2");

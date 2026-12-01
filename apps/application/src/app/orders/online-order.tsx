@@ -51,6 +51,7 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
   const order = currentSnapshot?.order;
   const [error, setError] = useState<"unavailable" | "connection" | null>(null);
   const [actionError, setActionError] = useState("");
+  const [deliveryTimeUnavailable, setDeliveryTimeUnavailable] = useState(false);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const actionInFlight = useRef(false);
@@ -129,6 +130,7 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
     actionInFlight.current = true;
     setBusy(true);
     setActionError("");
+    setDeliveryTimeUnavailable(false);
     try {
       if (type === "cancel") {
         const cancelled = await commerceApi<OnlineOrderData>(`${path}/cancel${suffix}`, "POST", { reason }, AbortSignal.timeout(20_000));
@@ -146,7 +148,9 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
         else throw new Error(german ? "Die Zahlungsantwort war unvollständig. Bitte versuche es erneut." : "The payment response was incomplete. Please try again.");
       }
     } catch (failure) {
-      if (failure instanceof DOMException && failure.name === "TimeoutError") {
+      if (failure instanceof CommerceRequestError && failure.code === "DELIVERY_TIME_UNAVAILABLE") {
+        setDeliveryTimeUnavailable(true);
+      } else if (failure instanceof DOMException && failure.name === "TimeoutError") {
         setActionError(german ? "Die Verbindung hat zu lange gedauert. Prüfe den aktuellen Bestellstatus." : "The connection timed out. Check the current order status.");
         setRefresh(value => value + 1);
       } else {
@@ -229,6 +233,11 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
               : "You can continue once the order status has refreshed."}
           </p>}
           {order.stage === "pending_payment" && <>
+            {deliveryTimeUnavailable ? <>
+              <p role="alert">{german ? "Diese Lieferzeit ist nicht mehr verfügbar. Wähle im Warenkorb eine andere Zeit."
+                : "This delivery time is no longer available. Choose another time from your basket."}</p>
+              <Link href="/payment">{german ? "Zum Warenkorb" : "Back to basket"}</Link>
+            </> : <>
             <p role="status">{order.paymentStatus === "failed"
               ? (german ? "Die Zahlung ist fehlgeschlagen. Du kannst sie erneut versuchen." : "The payment failed. You can try again.")
               : returnedFromPayment
@@ -241,6 +250,7 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
               ? (german ? "Zahlung erneut versuchen" : "Retry payment")
               : returnedFromPayment ? (german ? "Zahlungsstatus prüfen" : "Check payment status")
                 : (german ? "Zahlung fortsetzen" : "Resume payment")}</Button>
+            </>}
           </>}
           {cancellable && (cancel ? <><label>{german ? "Grund" : "Reason"}<Input value={reason} onChange={event => setReason(event.target.value)} /></label>
             <Button variant="danger" isDisabled={busy || connectionUnavailable} onPress={() => void action("cancel")}>{german ? "Bestellung stornieren" : "Cancel order"}</Button></>

@@ -101,9 +101,10 @@ export async function connectRestaurant(owner: string, origin: string) {
   return stripe<{ url: string }>("account_links", { account: String(account), type: "account_onboarding", refresh_url: returnUrl, return_url: returnUrl });
 }
 
-export async function startPayment(order: Order, requestOrigin: string) {
+export async function startPayment(order: Order, requestOrigin: string, validateNewSession?: () => void) {
   if (order.paymentStatus === "paid") return { url: null };
   if (localDemo()) {
+    validateNewSession?.();
     const url = new URL(`/orders/${encodeURIComponent(order.reference)}`, requestOrigin);
     if (!["127.0.0.1", "localhost"].includes(url.hostname) && url.origin !== process.env.YESPIZZ_MOBILE_DEMO_ORIGIN) {
       throw new CommerceError(403, "Unknown demo checkout origin.");
@@ -131,6 +132,7 @@ export async function startPayment(order: Order, requestOrigin: string) {
     }
     if (current.status === "open" && current.url) return { url: current.url };
     if (current.status !== "expired" && !(current.status === "complete" && order.paymentStatus === "failed")) return { url: null };
+    validateNewSession?.();
     const nextAttempt = withCommerce(db => {
       const latest = findOrder(db, order.reference)!;
       if (latest.paymentStatus === "paid") return null;
@@ -145,7 +147,7 @@ export async function startPayment(order: Order, requestOrigin: string) {
     }, true);
     if (nextAttempt === null) return { url: null };
     attempt = nextAttempt;
-  }
+  } else validateNewSession?.();
   if (connectEnabled() && order.owner !== "yespizz" && !order.destination) {
     const account = getRecord(order.owner, "stripe-connect", "account");
     if (typeof account?.accountId !== "string" || account.ready !== true) throw new CommerceError(503, "This restaurant has not completed its payment setup.");
