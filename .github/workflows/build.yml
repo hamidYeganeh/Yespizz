@@ -127,12 +127,24 @@ jobs:
           java-version: '21'
       - run: npm install --global npm@12.2.1
       - run: npm ci
-      - run: sdkmanager 'platforms;android-36'
+      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
       - run: node scripts/native-origin.mjs
       - run: npx --no-install cap sync android
         working-directory: apps/${{ matrix.app }}
       - run: bash gradlew assembleDebug
         working-directory: apps/${{ matrix.app }}/android
+      - name: Verify courier location permissions
+        if: matrix.app == 'courier'
+        working-directory: apps/courier/android
+        run: |
+          permissions="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions app/build/outputs/apk/debug/app-debug.apk)"
+          for permission in INTERNET ACCESS_COARSE_LOCATION ACCESS_FINE_LOCATION; do
+            grep -Fx "uses-permission: name='android.permission.$permission'" <<< "$permissions"
+          done
+          if grep -Fq android.permission.ACCESS_BACKGROUND_LOCATION <<< "$permissions"; then
+            echo "Unexpected background location permission."
+            exit 1
+          fi
       - name: Verify the origin embedded in the APK
         working-directory: apps/${{ matrix.app }}/android
         run: unzip -p app/build/outputs/apk/debug/app-debug.apk assets/capacitor.config.json | node ../../../scripts/check-native-package.mjs

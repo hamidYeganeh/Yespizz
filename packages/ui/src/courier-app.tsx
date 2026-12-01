@@ -56,7 +56,7 @@ export default function CourierApp(){
   const [jobs,setJobs]=useState<Job[]|null>(null),[loading,setLoading]=useState(true);
   const [code,setCode]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false);
   const [route,setRoute]=useState(false),[selected,select]=useState("");
-  const [sharing, setSharing] = useState(false);
+  const [sharedReference, setSharedReference] = useState<string>();
   const [connectionLost, setConnectionLost] = useState(false);
   const [locationStatus, setLocationStatus] = useState("");
   const sequence=useRef(0);
@@ -71,6 +71,12 @@ export default function CourierApp(){
       const data=response.ok?await response.json():null;
       if (sequence.current === version) {
         setJobs(data);
+        if (response.status === 401) {
+          setSharedReference(undefined);
+          setLocationStatus("");
+          select("");
+          setRoute(false);
+        }
         setConnectionLost(false);
       }
     } catch {
@@ -97,7 +103,7 @@ export default function CourierApp(){
   }, []);
   async function act(action:string,reference?:string){
     if (action === "logout" || action === "deliver") {
-      setSharing(false);
+      setSharedReference(undefined);
       setLocationStatus("");
     }
     setBusy(true);setError("");
@@ -115,11 +121,12 @@ export default function CourierApp(){
   }
   const job=jobs?.find(o=>o.reference===selected)??jobs?.[0];
   const deliveryReference = job?.stage === "out_for_delivery" && !connectionLost ? job.reference : undefined;
+  const sharing = Boolean(deliveryReference && sharedReference === deliveryReference);
   useEffect(() => {
     if (!sharing || !deliveryReference) return;
     if (!navigator.geolocation) {
       setLocationStatus("Location is unavailable on this device.");
-      setSharing(false);
+      setSharedReference(undefined);
       return;
     }
     const controller = new AbortController();
@@ -131,7 +138,7 @@ export default function CourierApp(){
           const response = await fetch("/api/courier", {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ action: "location", reference: deliveryReference, lat: coords.latitude, lng: coords.longitude }),
-            signal: controller.signal,
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
           });
           if (!response.ok) throw new Error("Location update failed.");
           setLocationStatus("Location shared.");
@@ -142,7 +149,7 @@ export default function CourierApp(){
       }, () => {
         if (controller.signal.aborted) return;
         setLocationStatus("Location is unavailable. Check your device permissions and try again.");
-        setSharing(false);
+        setSharedReference(undefined);
       }, { timeout: 10000, maximumAge: 10000 });
     }
     update();
@@ -165,11 +172,11 @@ export default function CourierApp(){
     </section>}
     {loading?<p role="status">{t("Loading shift…")}</p>:!jobs?<form onSubmit={e=>{e.preventDefault();void act("login");}}><span className="courier-icon"><Package/></span><h1>{t("Start your shift")}</h1><label>{t("Restaurant shift code")}<input required autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} aria-invalid={error === "Invalid or expired code."} aria-describedby={error === "Invalid or expired code." ? "courier-action-error" : undefined} value={code} onChange={e=>{setCode(e.target.value);if(error === "Invalid or expired code.")setError("");}}/></label><button className="primary" disabled={busy}>{t("Activate shift")}</button></form>:<>
     <section className="courier-summary"><ProgressRing value={jobs.length} total={3}/><div><small>{t("Active shift")}</small><h1>{route?t("Current route"):t("Active delivery")}</h1></div></section>
-    {!job?<article className="courier-empty"><span className="courier-icon"><Package/></span><h2>{t("No assigned deliveries")}</h2><p>{t("New orders will appear here when your restaurant dispatches them.")}</p></article>:route?<section>{jobs.map((o,i)=><button className="courier-stop" key={o.reference} onClick={()=>{select(o.reference);setRoute(false);}}><b>{i+1}</b><span>{o.address.line}<small>{o.stage==="ready"?t("Awaiting pickup"):t("Out for delivery")}</small></span></button>)}</section>:<>
+    {!job?<article className="courier-empty"><span className="courier-icon"><Package/></span><h2>{t("No assigned deliveries")}</h2><p>{t("New orders will appear here when your restaurant dispatches them.")}</p></article>:route?<section>{jobs.map((o,i)=><button className="courier-stop" key={o.reference} onClick={()=>{select(o.reference);setLocationStatus("");setRoute(false);}}><b>{i+1}</b><span>{o.address.line}<small>{o.stage==="ready"?t("Awaiting pickup"):t("Out for delivery")}</small></span></button>)}</section>:<>
     {point && job.stage==="out_for_delivery" && <iframe title={t("Delivery destination")} referrerPolicy="no-referrer" src={`https://www.openstreetmap.org/export/embed.html?bbox=${point.lng-.009},${point.lat-.006},${point.lng+.009},${point.lat+.006}&layer=mapnik&marker=${point.lat},${point.lng}`}/>}
     <article><small>{job.stage==="ready"?t("Awaiting pickup · Delivery address"):t("Delivery destination")}</small><h2>{address}</h2><small>{job.reference} · {new Intl.NumberFormat(language === "de" ? "de-AT" : "en-AT", { style: "currency", currency: job.currency }).format(job.total / 100)}</small>{job.address.deliveryNotes && <aside className="courier-notes"><strong>{t("Delivery notes")}</strong><p>{job.address.deliveryNotes}</p></aside>}{job.stage==="out_for_delivery" && <nav><a href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}`} target="_blank" rel="noreferrer"><Navigation/>{t("Navigate")}</a>{job.phone&&<a href={"tel:"+job.phone}><Phone/>{t("Call")}</a>}</nav>}<button disabled={busy} className="primary" onClick={()=>act(job.stage==="ready"?"pickup":"deliver",job.reference)}>{job.stage==="ready"?t("Confirm pickup"):t("Confirm delivery")}</button></article></>}
     {deliveryReference && <section>
-      <button aria-pressed={sharing} onClick={() => { setLocationStatus(""); setSharing(!sharing); }}>
+      <button aria-pressed={sharing} onClick={() => { setLocationStatus(""); setSharedReference(sharing ? undefined : deliveryReference); }}>
         {sharing ? t("Stop sharing location") : t("Share courier location")}
       </button>
       <p role="status">{t(locationStatus)}</p>
