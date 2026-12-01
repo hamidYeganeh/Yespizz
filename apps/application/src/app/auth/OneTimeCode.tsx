@@ -143,12 +143,13 @@ const SHAKE_MS = 620;
 
 type Phase = "type" | "check" | "ok" | "no";
 
-export function OneTimeCode({ code, onChange: setCode, onComplete, phase, disabled }: {
+export function OneTimeCode({ code, onChange: setCode, onComplete, phase, disabled, german = false }: {
   code: string;
   onChange: (value: string) => void;
   onComplete: (form: HTMLFormElement) => void;
   phase: Phase;
   disabled: boolean;
+  german?: boolean;
 }) {
   const n = 5;
   const corner = 12;
@@ -360,9 +361,9 @@ export function OneTimeCode({ code, onChange: setCode, onComplete, phase, disabl
         />
 
         {/* what the capsule says */}
-        <span aria-hidden={phase !== "ok"} className="otp-ok" style={{ opacity: smooth(0.72, 1, m), scale: `${mix(0.92, 1, smooth(0.72, 1, m))}` }}>
+        <span aria-hidden="true" className="otp-ok" style={{ opacity: smooth(0.72, 1, m), scale: `${mix(0.92, 1, smooth(0.72, 1, m))}` }}>
           <Check size={14} aria-hidden="true" />
-          Verified
+          {german ? "Bestätigt" : "Verified"}
         </span>
 
         <input
@@ -384,10 +385,16 @@ export function OneTimeCode({ code, onChange: setCode, onComplete, phase, disabl
           data-bwignore
           data-form-type="other"
           maxLength={n}
-          aria-label={phase === "ok" ? "Verified" : `${n}-digit code`}
+          aria-label={german ? `${n}-stelliger Bestätigungscode` : `${n}-digit verification code`}
+          aria-invalid={phase === "no" || undefined}
           spellCheck={false}
         />
       </div>
+      <span className="sr-only" role="status">
+        {phase === "check" ? (german ? "Code wird geprüft." : "Checking code.") :
+          phase === "ok" ? (german ? "Code bestätigt." : "Code verified.") :
+          phase === "no" ? (german ? "Code konnte nicht bestätigt werden." : "Code could not be verified.") : ""}
+      </span>
       {goo}
     </div>
   );

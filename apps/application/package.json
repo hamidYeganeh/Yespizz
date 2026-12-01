@@ -9,8 +9,10 @@
     "lint": "eslint",
     "check-types": "next typegen && tsc --noEmit",
     "android:run": "node scripts/prepare-native.mjs && cap run android",
-    "android:apk": "node scripts/prepare-native.mjs && cap sync android && cd android && gradlew.bat assembleRelease",
-    "android:aab": "node scripts/prepare-native.mjs && cap sync android && cd android && gradlew.bat bundleRelease"
+    "android:staging": "node ../../scripts/native-origin.mjs && cap sync android && cd android && gradlew.bat assembleDebug",
+    "android:apk": "node ../../scripts/native-origin.mjs && cap sync android && cd android && gradlew.bat assembleRelease",
+    "android:aab": "node ../../scripts/native-origin.mjs && cap sync android && cd android && gradlew.bat bundleRelease",
+    "ios:sync:connected": "node ../../scripts/native-origin.mjs && cap sync ios"
   },
   "dependencies": {
     "@animate-ui/react": "^2.4.6",

@@ -6,12 +6,12 @@ import Image from "next/image";
 import { ButtonLink } from "../components/button-link";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useFormatter, useTranslations } from "next-intl";
+import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { PageTransition } from "../components/page-transition";
 import { FeedNavigation } from "../feed-navigation";
 import { menu } from "../menu/[id]/catalog";
-import { addConfiguredLine, readBasket } from "../payment/cart";
+import { addConfiguredLines, readBasket } from "../payment/cart";
 import { useProfileValue } from "../profile/profile-data";
 import { orderHref } from "./order-href";
 import { sampleOrders, type StoredOrder, type OrderStatus } from "./order-data";
@@ -38,6 +38,7 @@ export default function OrdersPage() {
 function OrdersFeed() {
   const t = useTranslations("Application");
   const fmt = useFormatter();
+  const de = useLocale().startsWith("de");
   const router = useRouter();
   const query = useSearchParams();
   const tabParam = query.get("tab");
@@ -81,7 +82,15 @@ function OrdersFeed() {
     if (!offline) {
       try {
         const result = await commerceApi<{ lines: OnlineOrderData["lines"] }>(`orders/${encodeURIComponent(order.reference)}/reorder`, "POST", {});
-        for (const line of result.lines) addConfiguredLine(line);
+        const basketResult = addConfiguredLines(result.lines);
+        if (basketResult === "line-limit") {
+          setMessage(de ? "Entferne Positionen aus dem Warenkorb und versuche es erneut." : "Remove some lines from your basket and try again.");
+          return;
+        }
+        if (basketResult !== "saved") {
+          setMessage(de ? "Reduziere die Menge im Warenkorb und versuche es erneut." : "Reduce the quantity in your basket and try again.");
+          return;
+        }
         entries = [];
       }
       catch (error) { setMessage(error instanceof Error ? error.message : "Could not repeat order."); return; }

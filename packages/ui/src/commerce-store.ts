@@ -3,6 +3,7 @@ import "server-only";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { attentionCondition, attentionCutoffs } from "./order-attention.mjs";
 
 const sqlite = (process as NodeJS.Process & { getBuiltinModule(name: string): unknown })
   .getBuiltinModule("node:sqlite") as typeof import("node:sqlite");
@@ -16,7 +17,7 @@ export type OrderQuote = { lines: OrderLine[]; subtotal: number; discount: numbe
 export type PublicOrder = OrderQuote & {
   reference: string; owner: string; date: string; address: DeliveryAddress; stage: Stage;
   paymentStatus: PaymentStatus; events: { stage: Stage; at: string; reason?: string }[];
-  courierLocation?: Point & { at: string }; estimatedAt?: string;
+  courierLocation?: Point & { at: string; routingAvailable?: boolean }; estimatedAt?: string;
 };
 export type Order = PublicOrder & {
   shopper: string; guest: string; email: string; name: string; phone: string; fingerprint: string; accessToken: string;
@@ -116,6 +117,14 @@ export function staffOrders(owner?: string, offers = false) {
     ? db.prepare("SELECT * FROM commerce_orders ORDER BY date DESC LIMIT 250").all().map(read)
     : db.prepare(`SELECT * FROM commerce_orders WHERE (owner=? AND stage <> 'pending_payment') OR
        (? AND owner='yespizz' AND stage='received' AND ? IN (${openOffers})) ORDER BY date DESC LIMIT 250`).all(owner,Number(offers),owner).map(read));
+}
+
+export function ordersNeedingAttention(now = Date.now()) {
+  return withCommerce(db => db.prepare(`
+    SELECT * FROM commerce_orders
+    WHERE ${attentionCondition}
+    ORDER BY date, reference LIMIT 250
+  `).all(...attentionCutoffs(now)).map(read));
 }
 
 export function publicOrder(order: Order): PublicOrder {

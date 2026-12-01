@@ -128,13 +128,14 @@ export function RollingCounter({
   blur = 50,
   /* the slab's corner, px */
   corner = 16,
-  start = 95, value: externalValue, onChange, lessLabel = "Less", moreLabel = "More", label = "Quantity",
+  start = 95, max = MAX, value: externalValue, onChange, lessLabel = "Less", moreLabel = "More", label = "Quantity",
 }: {
   bounce?: number;
   stagger?: number;
   blur?: number;
   corner?: number;
   start?: number;
+  max?: number;
   value?: number;
   onChange?: (value: number) => void;
   lessLabel?: string;
@@ -206,12 +207,13 @@ export function RollingCounter({
   useEffect(() => () => { cancelAnimationFrame(raf.current); raf.current = 0; }, []);
 
   /* ── the one way the number changes ────────────────────── */
-  const bump = (n: number) => {
-    const v = clamp(val.current + n, 0, MAX);
+  const bump = (n: number, sync = false) => {
+    if (!sync && n > 0 && val.current >= max) return;
+    const v = sync ? val.current + n : clamp(val.current + n, 0, max);
     if (v === val.current) return;
     val.current = v;
     setValue(v);
-    onChange?.(v);
+    if (!sync) onChange?.(v);
     const now = performance.now();
     cols.current.forEach((c, p) => {
       const to = Math.floor(v / 10 ** p);
@@ -230,7 +232,7 @@ export function RollingCounter({
   };
 
   useEffect(() => {
-    if (externalValue !== undefined && externalValue !== val.current) bump(externalValue - val.current);
+    if (externalValue !== undefined && externalValue !== val.current) bump(externalValue - val.current, true);
   }, [externalValue]);
 
   /* ── holding a button ──────────────────────────────────── */
@@ -324,7 +326,7 @@ export function RollingCounter({
         role="spinbutton"
         aria-valuenow={value}
         aria-valuemin={0}
-        aria-valuemax={MAX}
+        aria-valuemax={Math.max(max, value)}
         aria-label={label}
         tabIndex={0}
         onKeyDown={(e) => {

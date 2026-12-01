@@ -8,7 +8,7 @@ import { restaurantCommission } from "./order-store";
 type StripeSession = { id: string; url: string | null; status: string; payment_status: string;
   amount_total: number; currency: string; client_reference_id: string; payment_intent: string | null;
   mode?: string; customer?: string; setup_intent?: string; metadata?: Record<string, string> };
-type StripeRefund = { id: string; status: string; amount: number; metadata?: Record<string, string> };
+type StripeRefund = { id: string; status: string; amount: number; currency: string; payment_intent: string | null; metadata?: Record<string, string> };
 type StripeAccount = { id: string; charges_enabled: boolean; payouts_enabled: boolean; capabilities?: { transfers?: string } };
 type StripeCard = { id: string; customer: string; card?: { brand: string; last4: string; exp_month: number; exp_year: number } };
 
@@ -28,7 +28,9 @@ async function stripe<T>(path: string, data?: Record<string, string>, key?: stri
 export function localDemo() {
   const isolatedMobile = Boolean(process.env.YESPIZZ_MOBILE_DEMO_ORIGIN?.startsWith("https://") &&
     process.env.YESPIZZ_MOBILE_DEMO_ORIGIN === process.env.BETTER_AUTH_URL && !process.env.STRIPE_SECRET_KEY);
-  return (process.env.NODE_ENV === "development" || isolatedMobile) && process.env.YESPIZZ_LOCAL_DEMO === "1" &&
+  const isolatedBuildCheck = process.env.YESPIZZ_VERIFY_BUILT === "1" && !process.env.STRIPE_SECRET_KEY &&
+    /^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.BETTER_AUTH_URL ?? "");
+  return (process.env.NODE_ENV === "development" || isolatedMobile || isolatedBuildCheck) && process.env.YESPIZZ_LOCAL_DEMO === "1" &&
     withCommerce(db => Boolean(db.prepare("SELECT 1 FROM commerce_records WHERE scope='system' AND collection='configuration' AND id='local-demo'").get()));
 }
 
@@ -210,10 +212,16 @@ function applyRefund(refund: StripeRefund) {
   if (!reference) return;
   withCommerce(db => {
     const order = findOrder(db, reference);
-    if (!order || refund.amount !== order.total || order.paymentStatus === "refunded") return;
+    if (!order || !order.paymentIntent || refund.payment_intent !== order.paymentIntent ||
+        refund.amount !== order.total || refund.currency !== order.currency || order.paymentStatus === "refunded") return;
+    const failed = ["failed", "canceled"].includes(refund.status);
+    if (refund.status !== "succeeded" && order.lastRefundId) {
+      if (order.paymentStatus === "refund_pending" && order.lastRefundId !== refund.id) return;
+      if (order.paymentStatus === "refund_failed" && order.lastRefundId === refund.id && !failed) return;
+    }
     order.lastRefundId = refund.id;
     order.paymentStatus = refund.status === "succeeded" ? "refunded" :
-      ["failed", "canceled"].includes(refund.status) ? "refund_failed" : "refund_pending";
+      failed ? "refund_failed" : "refund_pending";
     saveOrder(db, order);
   }, true);
 }
@@ -244,16 +252,26 @@ export async function refundPayment(order: Order) {
   if ((order.paymentStatus !== "paid" && order.paymentStatus !== "refund_failed") || !order.paymentIntent) {
     throw new CommerceError(409, "There is no confirmed payment to refund.");
   }
-  const transfer = getRecord("system", "restaurant-transfers", order.reference);
-  if (typeof transfer?.transferId === "string" && !transfer.reversed) {
-    await stripe(`transfers/${encodeURIComponent(transfer.transferId)}/reversals`, {}, `reverse-${order.reference}`);
-    writeRecord("system", "restaurant-transfers", order.reference, { ...transfer, reversed: true });
+  try {
+    const transfer = getRecord("system", "restaurant-transfers", order.reference);
+    if (typeof transfer?.transferId === "string" && !transfer.reversed) {
+      await stripe(`transfers/${encodeURIComponent(transfer.transferId)}/reversals`, {}, `reverse-${order.reference}`);
+      writeRecord("system", "restaurant-transfers", order.reference, { ...transfer, reversed: true });
+    }
+    const refund = await stripe<StripeRefund>("refunds", {
+      payment_intent: order.paymentIntent, amount: String(order.total), "metadata[reference]": order.reference,
+      ...(order.destination && { reverse_transfer: "true", ...(order.applicationFee ? { refund_application_fee: "true" } : {}) }),
+    }, `refund-${order.reference}-${order.lastRefundId ?? "first"}`);
+    applyRefund(refund);
+  } catch (error) {
+    withCommerce(db => {
+      const current = findOrder(db, order.reference);
+      if (current?.paymentStatus !== "paid") return;
+      current.paymentStatus = "refund_failed";
+      saveOrder(db, current);
+    }, true);
+    throw error;
   }
-  const refund = await stripe<StripeRefund>("refunds", {
-    payment_intent: order.paymentIntent, amount: String(order.total), "metadata[reference]": order.reference,
-    ...(order.destination && { reverse_transfer: "true", ...(order.applicationFee ? { refund_application_fee: "true" } : {}) }),
-  }, `refund-${order.reference}-${order.lastRefundId ?? "first"}`);
-  applyRefund(refund);
 }
 
 export async function stripeWebhook(request: Request) {

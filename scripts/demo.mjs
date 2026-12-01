@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +19,19 @@ const ports = { application: 17331 + offset, admin: 17332 + offset, business: 17
   courier: 17334 + offset, api: 17338 + offset };
 const urls = Object.fromEntries(Object.entries(ports).map(([app, port]) => [app, `http://${host}:${port}`]));
 const mobile = process.argv.includes("--mobile");
+const verify = process.argv.includes("--verify");
+const verifyBuilt = process.argv.includes("--verify-built");
+if (verifyBuilt && !verify) throw new Error("--verify-built requires --verify.");
+if (verifyBuilt && !existsSync(join(root, ".release-id"))) throw new Error("Build the release before verifying it.");
+const release = verifyBuilt ? readFileSync(join(root, ".release-id"), "utf8").trim() : "";
+if (verifyBuilt && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(release)) throw new Error("Build the release before verifying it.");
+if (verifyBuilt) {
+  const required = ["application", "admin", "business", "courier"].map(app => join("apps", app, ".next", "BUILD_ID"));
+  required.push(join("apps", "api", "dist", "main.js"));
+  const missing = required.filter(path => !existsSync(join(root, path)));
+  if (missing.length) throw new Error("Build outputs missing: " + missing.join(", "));
+}
+if (mobile && verify) throw new Error("Run local verification without --mobile.");
 const publicUrls = { ...urls };
 if (mobile) {
   for (const app of ["application", "business", "courier"]) {
@@ -35,7 +48,9 @@ const demoMailer = {
 if (Boolean(demoMailer.RESEND_API_KEY) !== Boolean(demoMailer.AUTH_EMAIL_FROM))
   throw Error("Configure both DEMO_RESEND_API_KEY and DEMO_AUTH_EMAIL_FROM for demo mail.");
 const env = {
-  NODE_ENV: mobile ? "production" : "development",
+  NODE_ENV: mobile || verifyBuilt ? "production" : "development",
+  YESPIZZ_RUNNING_RELEASE: release,
+  YESPIZZ_VERIFY_BUILT: verifyBuilt ? "1" : "",
   YESPIZZ_MOBILE_DEMO_ORIGIN: mobile ? publicUrls.application : "",
   YESPIZZ_LOCAL_DEMO: "1",
   NEXT_PUBLIC_YESPIZ_OFFLINE: "0",
@@ -54,7 +69,8 @@ for (const name of ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_CONNEC
   "RESEND_API_KEY", "AUTH_EMAIL_FROM", "GOOGLE_PLACES_API_KEY", "OSRM_API_URL", "APNS_PRIVATE_KEY",
   "FCM_PRIVATE_KEY", "GOOGLE_CLIENT_ID", "APPLE_CLIENT_ID", "ADMIN_AUTH_SECRET",
   "BUSINESS_AUTH_SECRET", "OBSERVE_APP_KEY", "OBSERVE_APP_SECRET",
-  "CUSTOMER_AUTH_DATABASE_URL", "COMMERCE_DATABASE_URL",
+  "CUSTOMER_AUTH_DATABASE_URL", "CUSTOMER_AUTH_DATABASE_DATABASE_URL_UNPOOLED",
+  "COMMERCE_DATABASE_URL", "COMMERCE_POSTGRES_URL",
   "YESPIZZ_API_VERCEL_BYPASS_SECRET", "VERCEL"]) env[name] = "";
 Object.assign(process.env, env);
 
@@ -69,7 +85,7 @@ process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
 function launch(app) {
   const bind = mobile && app !== "admin" ? "0.0.0.0" : host;
-  const args = app === "api" ? ["dist/main.js"] : [next, mobile ? "start" : "dev", "-H", bind, "-p", String(ports[app])];
+  const args = app === "api" ? ["dist/main.js"] : [next, mobile || verifyBuilt ? "start" : "dev", "-H", bind, "-p", String(ports[app])];
   const child = spawn(process.execPath, args, {
     cwd: join(root, "apps", app),
     env: { ...process.env, DEMO_RESEND_API_KEY: "", DEMO_AUTH_EMAIL_FROM: "",
@@ -86,13 +102,23 @@ function launch(app) {
 }
 
 async function waitFor(app, path = "/") {
+  const url = urls[app] + path;
+  let lastResult = "No response received";
   for (let attempt = 0; attempt < 60 && !stopping; attempt++) {
     try {
-      if ((await fetch(urls[app] + path, { signal: AbortSignal.timeout(4000) })).ok) return;
-    } catch {}
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+      const response = await fetch(url, { signal: AbortSignal.timeout(4000) });
+      await response.body?.cancel();
+      if (response.ok) return;
+      lastResult = `HTTP ${response.status}`;
+    } catch (error) {
+      lastResult = error.cause?.code ?? error.name;
+      if (lastResult === "EACCES" || lastResult === "EPERM") {
+        throw new Error(`Local HTTP access denied for ${url} (${lastResult}).`, { cause: error });
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 1000));
   }
-  throw Error(`Could not start ${app} at ${urls[app]}.`);
+  throw new Error(`Could not start ${app} at ${url} (${lastResult}).`);
 }
 
 async function seed() {
@@ -138,15 +164,35 @@ try {
     userId: user.id, accountId: user.id, providerId: "credential",
     password: await customer.password.hash(password),
   });
+  const otherCustomerEmail = "other-customer@yespizz.demo";
+  const otherCustomer = await customer.internalAdapter.createUser({ name: "Second demo customer", email: otherCustomerEmail, emailVerified: true });
+  await customer.internalAdapter.linkAccount({
+    userId: otherCustomer.id, accountId: otherCustomer.id, providerId: "credential",
+    password: await customer.password.hash(password),
+  });
   await staffStore("admin");
+  if (verifyBuilt) launch("api");
   launch("application");
   await waitFor("application", "/api/v1/health");
   const restaurants = await seed();
-  for (const app of ["api", "admin", "business", "courier"]) launch(app);
+  for (const app of ["api", "admin", "business", "courier"]) {
+    if (app !== "api" || !verifyBuilt) launch(app);
+  }
   await Promise.all(Object.keys(ports).map((app) => waitFor(app)));
-  const config = { urls: publicUrls, adminEmail, restaurants, customerEmail, password };
-  writeFileSync(join(storage, "demo.json"), JSON.stringify(config, null, 2));
-  console.log("\nDemo ready\n", publicUrls, "\nCredentials:", join(storage, "demo.json"));
+  const config = { urls: publicUrls, adminEmail, restaurants, customerEmail, otherCustomerEmail, password, release };
+  const credentials = join(storage, "demo.json");
+  writeFileSync(credentials, JSON.stringify(config, null, 2), { mode: 0o600 });
+  if (verify) {
+    const runner = spawn(process.execPath, [join(root, "scripts", "verify-demo-http.mjs"), credentials], { stdio: "inherit" });
+    children.push(runner);
+    await new Promise((resolve, reject) => {
+      runner.once("error", reject);
+      runner.once("exit", code => code === 0 ? resolve() : reject(new Error(`HTTP verification exited with ${code}.`)));
+    });
+    stop();
+  } else {
+    console.log("\nDemo ready\n", publicUrls, "\nCredentials:", credentials);
+  }
 } catch (error) {
   console.error(error);
   process.exitCode = 1;

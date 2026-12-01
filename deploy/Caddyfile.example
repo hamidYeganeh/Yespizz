@@ -1,0 +1,25 @@
+(yespizz_upstream) {
+	header X-Yespizz-Release {$YESPIZZ_RELEASE_ID:unknown}
+	reverse_proxy 127.0.0.1:{args[0]} {
+		header_up Host {args[1]}
+		header_up X-Forwarded-Host {args[1]}
+		header_up X-Forwarded-Proto https
+		flush_interval -1
+	}
+}
+
+customer-origin.example.com {
+	import yespizz_upstream 7031 customer-staging.example.com
+}
+
+admin-origin.example.com {
+	import yespizz_upstream 7032 admin-staging.example.com
+}
+
+restaurant-origin.example.com {
+	import yespizz_upstream 7033 restaurant-staging.example.com
+}
+
+courier-origin.example.com {
+	import yespizz_upstream 7034 courier-staging.example.com
+}

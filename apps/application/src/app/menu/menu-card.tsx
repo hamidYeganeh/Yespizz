@@ -18,7 +18,7 @@ function PendingNavigation() {
   return pending ? <span hidden data-menu-pending="" /> : null;
 }
 
-export function MenuCard({ item, vertical = false, hideSave = false, basket }: { item: Omit<MenuItem, "price"> & { price: number }; vertical?: boolean; hideSave?: boolean; basket?: { quantity:number; controls:ReactNode } }) {
+export function MenuCard({ item, vertical = false, hideSave = false, basket, availability }: { item: Omit<MenuItem, "price"> & { price: number }; vertical?: boolean; hideSave?: boolean; basket?: { quantity:number; controls:ReactNode }; availability?: string }) {
   const t = useTranslations("Application.menu");
   const format = useFormatter();
   const [saved, toggle] = useSavedDish(item.id);
@@ -43,7 +43,7 @@ export function MenuCard({ item, vertical = false, hideSave = false, basket }: {
     </Card>;
   }
   return <Card className={"menu-card " + (vertical ? "menu-card-tall" : "menu-card-wide")}>
-    <Link className="menu-card-link" href={"/menu/" + item.id} aria-label={t(item.key)}
+    <Link className="menu-card-link" href={"/menu/" + item.id} aria-label={availability ? `${t(item.key)} · ${availability}` : t(item.key)}
       onNavigate={() => flushSync(() => setOpening(true))} transitionTypes={["slide"]}>
       <PendingNavigation />
       <PageTransitionShared name={prefix + "-photo"} className="menu-card-photo">
@@ -53,6 +53,7 @@ export function MenuCard({ item, vertical = false, hideSave = false, basket }: {
         <strong><PageTransitionShared name={prefix + "-name"}>{t(item.key)}</PageTransitionShared></strong>
         <p>{t(`${item.key}Short`)}</p>
         <b>{format.number(item.price,{style:"currency",currency:"EUR"})}</b>
+        {availability && <small>{availability}</small>}
       </Card.Content>
       <span aria-hidden="true" className="menu-card-bag"><Icon name="shopping-bag" /></span>
     </Link>

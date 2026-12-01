@@ -37,7 +37,11 @@ export async function apiFetch(
     const value = incoming.get(key);
     if (value && !headers.has(key)) headers.set(key, value);
   }
-  const origin = process.env.YESPIZZ_API_URL ?? "http://localhost:7038";
+  const configuredOrigin = process.env.YESPIZZ_API_URL;
+  if (process.env.VERCEL && !configuredOrigin) {
+    throw new Error("YESPIZZ_API_URL is required for authentication on Vercel.");
+  }
+  const origin = configuredOrigin ?? "http://localhost:7038";
   const upstream = new URL(path, origin);
   if (upstream.origin !== new URL(origin).origin) {
     throw new Error("Invalid authentication service URL.");

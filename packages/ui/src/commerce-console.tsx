@@ -1,7 +1,7 @@
 "use client";
 import {CourierDispatch} from "./courier-dispatch";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button, Card, Input, TextArea } from "@heroui/react";
 import { Inbox, CookingPot, Bike, PackageCheck, Store, Layers, MessagesSquare, Receipt, ChartColumn, Users, Pizza, MapPin } from "lucide-react";
 import type { PublicOrder, Stage } from "./commerce-store";
@@ -11,12 +11,55 @@ type StaffOrder = PublicOrder & { name: string; phone: string; courierId: string
 type SalesReport = { from: string; through: string; daily: { day: string; orders: number; net: number; refunded: number }[] };
 type TeamMember = { id: string; name: string; email: string; role: string; active: number };
 const teamRoles = ["manager", "kitchen", "dispatch"];
-const blank = { accepting: false, minimum: 0, fee: 0, etaMinutes: 40, slotCapacity: 10, line: "", phone: "", opening: {}, closedDates: [] };
+const weekdays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+type Weekday = typeof weekdays[number];
+type OpeningHours = Partial<Record<Weekday, [string, string][]>>;
+const blank = { accepting: false, minimum: 0, fee: 0, etaMinutes: 40, slotCapacity: 10, line: "", phone: "",
+  opening: undefined as OpeningHours | undefined, closedDates: [] as string[], deliveryTaxRate: undefined as number | undefined };
+
+function OpeningHoursFields({ opening, closedDates, t, lang }: Pick<typeof blank, "opening" | "closedDates"> & { t: (key: string) => string; lang: string }) {
+  const fieldsId = useId();
+  const [hours, setHours] = useState<OpeningHours>(opening ?? {});
+  const [useWeeklyHours, setUseWeeklyHours] = useState(opening !== undefined);
+  const [closures, setClosures] = useState(closedDates);
+  return <details lang={lang}><summary>{t("Opening hours and closures (Vienna time)")}</summary>
+    <input type="hidden" name="opening" value={JSON.stringify(useWeeklyHours ? hours : null)}/>
+    <input type="hidden" name="closedDates" value={JSON.stringify(closures)}/>
+    <label><input type="checkbox" checked={useWeeklyHours} onChange={event => setUseWeeklyHours(event.target.checked)}/> {t("Restrict ordering to weekly opening hours")}</label>
+    {useWeeklyHours && weekdays.map((day, index) => {
+      const periods = hours[day] ?? [];
+      const setPeriods = (value: [string, string][]) => setHours(previous => ({ ...previous, [day]: value }));
+      return <fieldset key={day}>
+        <legend>{t(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][index]!)}</legend>
+        {periods.length === 0 && <p>{t("Closed")}</p>}
+        {periods.map(([start, end], periodIndex) => <div className="commerce-fields" key={periodIndex}>
+          <label>{t("Opens")}<input type="time" required value={start} onChange={event =>
+            setPeriods(periods.map((pair, i) => i === periodIndex ? [event.target.value, end] : pair))}/></label>
+          <label>{t("Closes")}<input type="time" required value={end} onChange={event =>
+            setPeriods(periods.map((pair, i) => i === periodIndex ? [start, event.target.value] : pair))}
+            aria-invalid={Boolean(start && end && start >= end)}
+            aria-describedby={start && end && start >= end ? `${fieldsId}-${day}-${periodIndex}` : undefined}/></label>
+          {start && end && start >= end && <p id={`${fieldsId}-${day}-${periodIndex}`} role="alert">{t("Closing time must be later than opening time.")}</p>}
+          <Button type="button" variant="secondary" onPress={() => setPeriods(periods.filter((_, i) => i !== periodIndex))}>{t("Remove period")} {periodIndex + 1}</Button>
+        </div>)}
+        <Button type="button" variant="secondary" onPress={() => setPeriods([...periods, ["11:00", "22:00"]])}>{t("Add opening period")}</Button>
+      </fieldset>;
+    })}
+    <fieldset><legend>{t("Closed dates")}</legend>
+      {closures.map((date, index) => <div className="commerce-fields" key={index}>
+        <label>{t("Closure")} {index + 1}<input type="date" required value={date} onChange={event =>
+          setClosures(closures.map((value, i) => i === index ? event.target.value : value))}/></label>
+        <Button type="button" variant="secondary" onPress={() => setClosures(closures.filter((_, i) => index !== i))}>{t("Remove closure")} {index + 1}</Button>
+      </div>)}
+      <Button type="button" variant="secondary" onPress={() => setClosures([...closures, ""])}>{t("Add closed date")}</Button>
+    </fieldset>
+  </details>;
+}
 const workflow: Partial<Record<Stage, Stage[]>> = {
   received: ["accepted", "rejected"], accepted: ["preparing", "cancelled"], preparing: ["ready"],
   ready: ["out_for_delivery", "delivered"], out_for_delivery: ["delivered"],
 };
-const collections = ["delivery-zones", "menu-items", "toppings", "ingredients", "menus", "categories", "couriers", "shifts",
+const collections: string[] = ["delivery-zones", "menu-items", "toppings", "ingredients", "menus", "categories", "couriers", "shifts",
   "team", "promotions", "reviews", "review-options", "cancellation-reasons", "content", "ads", "crm", "follow-ups",
   "notification-templates", "reports", "kpis", "payouts"];
 const defaults: Record<string, Record<string, unknown>> = {
@@ -24,6 +67,22 @@ const defaults: Record<string, Record<string, unknown>> = {
   "menu-items": { id: "", name: "", price: 0, available: true, ingredients: [], allergens: [], sizes: [], toppings: [], removable: [] },
   toppings: { name: "", price: 0, available: true }, promotions: { name: "", code: "", amount: 0, minimum: 0, active: true },
 };
+
+function DeliveryZoneFields({ initial }: { initial: Row }) {
+  const euro = (value: unknown) => typeof value === "number" ? String(value / 100) : "";
+  return <fieldset className="commerce-fields">
+    <legend>Delivery zone</legend>
+    <label>Zone name<Input name="name" maxLength={150} defaultValue={String(initial.name ?? "")}/></label>
+    <label>Austrian postcode prefixes (one per line)<TextArea name="prefixes" rows={3} required
+      defaultValue={Array.isArray(initial.prefixes) ? initial.prefixes.join("\n") : ""}/></label>
+    <label>Minimum order override (€)<Input name="minimum" type="number" min={0} max={1000} step=".01" defaultValue={euro(initial.minimum)}/></label>
+    <label>Delivery fee override (€)<Input name="fee" type="number" min={0} max={1000} step=".01" defaultValue={euro(initial.fee)}/></label>
+    <label>Delivery time override (minutes)<Input name="etaMinutes" type="number" min={5} max={240}
+      defaultValue={typeof initial.etaMinutes === "number" ? String(initial.etaMinutes) : ""}/></label>
+    <p>Leave overrides blank to use the restaurant settings.</p>
+    <label><input name="active" type="checkbox" defaultChecked={initial.active !== false}/> Enable this zone</label>
+  </fieldset>;
+}
 const money = (cents: number) => new Intl.NumberFormat("en-AT", { style: "currency", currency: "EUR" }).format(cents / 100);
 const label = (value: string) => value.replaceAll("_", " ").replaceAll("-", " ");
 const navIcons = { orders: Inbox, restaurant: Store, restaurants: Store, records: Layers, support: MessagesSquare, transactions: Receipt, reports: ChartColumn, team: Users };
@@ -33,6 +92,121 @@ const queues = [
   { title: "Ready for pickup", stages: ["ready"], icon: PackageCheck },
   { title: "On the road", stages: ["out_for_delivery"], icon: Bike },
 ];
+const activeStages = new Set(queues.flatMap(group => group.stages));
+const orderGerman: Record<string, string> = {
+  "Try again": "Erneut versuchen",
+  "Loading restaurant settings…": "Restauranteinstellungen werden geladen …",
+  "Enter closures as YYYY-MM-DD dates.": "Gib gültige Schließtage im Format JJJJ-MM-TT ein.",
+  "Enter opening periods such as 11:00–22:00.": "Gib Öffnungszeiten wie 11:00–22:00 ein.",
+  "Closing time must be later than opening time.": "Die Schließzeit muss nach der Öffnungszeit liegen.",
+  "Order availability": "Bestellverfügbarkeit",
+  "Preparation and delivery (minutes)": "Zubereitung und Lieferung (Minuten)",
+  "Orders per time slot": "Bestellungen pro Zeitfenster",
+  "Minimum order (€)": "Mindestbestellwert (€)",
+  "Delivery fee (€)": "Liefergebühr (€)",
+  "VAT included in delivery fee (%)": "In der Liefergebühr enthaltene Umsatzsteuer (%)",
+  "Restaurant phone": "Telefon des Restaurants",
+  "Restaurant address": "Adresse des Restaurants",
+  "Save restaurant settings": "Restauranteinstellungen speichern",
+  "Saved": "Gespeichert",
+  "Opening hours and closures (Vienna time)": "Öffnungszeiten und Schließtage (Wiener Zeit)",
+  "Restrict ordering to weekly opening hours": "Bestellungen auf wöchentliche Öffnungszeiten beschränken",
+  "Monday": "Montag",
+  "Tuesday": "Dienstag",
+  "Wednesday": "Mittwoch",
+  "Thursday": "Donnerstag",
+  "Friday": "Freitag",
+  "Saturday": "Samstag",
+  "Sunday": "Sonntag",
+  "Closed": "Geschlossen",
+  "Opens": "Öffnet",
+  "Closes": "Schließt",
+  "Remove period": "Zeitraum entfernen",
+  "Add opening period": "Öffnungszeit hinzufügen",
+  "Closed dates": "Schließtage",
+  "Closure": "Schließtag",
+  "Remove closure": "Schließtag entfernen",
+  "Add closed date": "Schließtag hinzufügen",
+  "Incoming": "Neu eingegangen",
+  "In kitchen": "In der Küche",
+  "Ready for pickup": "Abholbereit",
+  "On the road": "Unterwegs",
+  "Needs attention": "Handlungsbedarf",
+  "Order number": "Bestellnummer",
+  "Find order": "Bestellung suchen",
+  "Clear search": "Suche zurücksetzen",
+  "Search result": "Suchergebnis",
+  "Orders needing attention": "Bestellungen mit Handlungsbedarf",
+  "Show all": "Alle anzeigen",
+  "Support for this order": "Hilfe zu dieser Bestellung",
+  "ETA (minutes)": "Voraussichtliche Lieferzeit (Minuten)",
+  "Reason for declining or cancelling": "Grund für Ablehnung oder Stornierung",
+  "Refund": "Rückerstatten",
+  "Loading orders…": "Bestellungen werden geladen …",
+  "Loading orders needing attention…": "Bestellungen mit Handlungsbedarf werden geladen …",
+  "No orders need attention.": "Keine Bestellung erfordert eine Aktion.",
+  "Orders could not be loaded. Retrying…": "Bestellungen konnten nicht geladen werden. Neuer Versuch …",
+  "Refund failed": "Rückerstattung fehlgeschlagen",
+  "Refund pending": "Rückerstattung ausständig",
+  "Payment unconfirmed for at least 30 minutes": "Zahlung seit mindestens 30 Minuten unbestätigt",
+  "Waiting for restaurant for at least 5 minutes": "Wartet seit mindestens fünf Minuten auf das Restaurant",
+  "pending_payment": "Zahlung ausständig",
+  "received": "Eingegangen",
+  "accepted": "Angenommen",
+  "preparing": "In Zubereitung",
+  "ready": "Abholbereit",
+  "out_for_delivery": "Unterwegs",
+  "delivered": "Zugestellt",
+  "rejected": "Abgelehnt",
+  "cancelled": "Storniert",
+  "pending": "Ausständig",
+  "paid": "Bezahlt",
+  "failed": "Fehlgeschlagen",
+  "refund_pending": "Rückerstattung ausständig",
+  "refunded": "Rückerstattet",
+  "refund_failed": "Rückerstattung fehlgeschlagen",
+  "Pause incoming orders": "Bestellannahme pausieren",
+  "Resume incoming orders": "Bestellannahme fortsetzen",
+  "Accepting orders": "Bestellannahme aktiv",
+  "Order intake paused": "Bestellannahme pausiert",
+  "Order overview": "Bestellübersicht",
+  "All orders": "Alle Bestellungen",
+  "Placed": "Bestellt",
+  "Due": "Fällig",
+  "Overdue": "Überfällig",
+  "Order details": "Bestelldetails",
+  "Order timeline": "Bestellverlauf",
+  "Status": "Status",
+  "Update status": "Status aktualisieren",
+  "No orders in this stage.": "Keine Bestellungen in diesem Status.",
+  "No orders yet.": "Noch keine Bestellungen.",
+  "Awaiting restaurant acceptance": "Wartet auf Annahme durch das Restaurant",
+  "Connecting to orders…": "Bestellungen werden verbunden …",
+  "Orders refresh every 10 seconds while the live connection reconnects.": "Bis zur Wiederverbindung werden Bestellungen alle 10 Sekunden aktualisiert.",
+  "Orders could not be refreshed. Showing the last loaded orders while retrying.": "Die Aktualisierung ist fehlgeschlagen. Die zuletzt geladenen Bestellungen bleiben sichtbar."
+};
+const orderTimes = Object.fromEntries(["en", "de"].map(language => [language, new Intl.DateTimeFormat(language + "-AT", {
+  dateStyle: "short", timeStyle: "short", timeZone: "Europe/Vienna",
+})]));
+
+function deliveryDeadline(order: StaffOrder) {
+  return order.estimatedAt ?? order.scheduledAt ??
+    new Date(Date.parse(order.date) + order.etaMinutes * 60_000).toISOString();
+}
+
+function orderAttention(order: StaffOrder) {
+  const stalled = (at: string, minutes: number) => Date.now() - Date.parse(at) >= minutes * 60_000;
+  if (order.paymentStatus === "refund_failed") return "Refund failed";
+  if (order.paymentStatus === "refund_pending") return "Refund pending";
+  if (order.stage === "pending_payment" && order.paymentStatus === "pending" && stalled(order.date, 30)) {
+    return "Payment unconfirmed for at least 30 minutes";
+  }
+  const receivedAt = order.events.find(event => event.stage === "received")?.at ?? order.date;
+  if (order.stage === "received" && order.paymentStatus === "paid" && stalled(receivedAt, 5)) {
+    return "Waiting for restaurant for at least 5 minutes";
+  }
+  return null;
+}
 
 export function CommerceConsole({ role, staffRole = "owner", initialTab, initialCollection }: { role: "business" | "admin"; staffRole?: string; initialTab?: string; initialCollection?: string }) {
   const owner = role === "business" && staffRole === "owner";
@@ -40,58 +214,211 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
   const tabs = restricted ? ["orders"] : ["orders", role === "business" ? "restaurant" : "restaurants", "records", "support", "transactions", "reports", ...(owner ? ["team"] : [])];
   const [tab, setTab] = useState(initialTab && tabs.includes(initialTab) ? initialTab : "orders");
   const [orders, setOrders] = useState<StaffOrder[]>([]);
+  const [ordersLoaded, setOrdersLoaded] = useState(false);
+  const [ordersUnavailable, setOrdersUnavailable] = useState(false);
   const [queue, setQueue] = useState("");
+  const [referenceQuery, setReferenceQuery] = useState("");
+  const [foundOrder, setFoundOrder] = useState<StaffOrder | null>(null);
+  const searchResultHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (foundOrder && tab === "orders") searchResultHeading.current?.focus();
+  }, [foundOrder, tab]);
+  const [attentionOnly, setAttentionOnly] = useState(false);
+  const [attentionOrders, setAttentionOrders] = useState<StaffOrder[] | null>(null);
   const currentQueue = queues.find(group => group.title === queue);
-  const visibleOrders = currentQueue ? orders.filter(order => currentQueue.stages.includes(order.stage)) : orders;
+  const visibleOrders = foundOrder
+    ? [orders.find(order => order.reference === foundOrder.reference) ?? foundOrder]
+    : currentQueue ? orders
+      .filter(order => currentQueue.stages.includes(order.stage))
+      .sort((first, second) => deliveryDeadline(first).localeCompare(deliveryDeadline(second)))
+    : attentionOnly ? attentionOrders ?? [] : orders;
   const [venues, setVenues] = useState<{ owner: string; name: string }[]>([]);
   const [venue, setVenue] = useState("");
+  const [orderLanguage, setOrderLanguage] = useState<"en" | "de">("en");
+  useEffect(() => {
+    const saved = localStorage.getItem("yespizz-staff-language");
+    setOrderLanguage(saved === "de" || (!saved && navigator.language.startsWith("de")) ? "de" : "en");
+  }, []);
+  const orderText = (key: string, fallback = key) => (orderLanguage === "de" ? orderGerman[key] : undefined) ?? fallback;
+  const [orderConnection, setOrderConnection] = useState<"connecting" | "live" | "polling" | "unavailable">("connecting");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [collection, chooseCollection] = useState(initialCollection && collections.includes(initialCollection) ? initialCollection : collections[0]);
+  const [collection, chooseCollection] = useState(initialCollection && collections.includes(initialCollection) ? initialCollection : "delivery-zones");
   const [rows, setRows] = useState<Row[]>([]);
   const [tickets, setTickets] = useState<Row[]>([]);
+  const [ticketsLoaded, setTicketsLoaded] = useState(false);
   const [editId, setEditId] = useState("");
   const [editor, setEditor] = useState("");
+  const intakeRevision = useRef(0);
   const [settings, setSettings] = useState<typeof blank | null>(null);
   const [selectedStage, setSelectedStage] = useState("");
   const [active, setActive] = useState("");
   const [ticket, chooseTicket] = useState("");
+  const [supportReference, setSupportReference] = useState("");
   const [connect, setConnect] = useState<{ enabled: boolean; ready: boolean }>();
   const [report, setReport] = useState<SalesReport>();
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [inviteMessage, setInviteMessage] = useState("");
-  const api = useCallback(async <T,>(path: string, method = "GET", data?: unknown): Promise<T> => {
-    const response = await fetch(`/api/v1/${role}/${path}`, { method, cache: "no-store",
+  const api = useCallback(async <T,>(path: string, method = "GET", data?: unknown, signal?: AbortSignal): Promise<T> => {
+    const response = await fetch(`/api/v1/${role}/${path}`, { method, cache: "no-store", signal,
       ...(data !== undefined && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }) });
     const value = await response.json().catch(() => null);
     if (!response.ok) throw new Error(value?.error ?? "The request failed.");
     return value;
   }, [role]);
   const failure = (cause: unknown) => setError(cause instanceof Error ? cause.message : "The request failed.");
-  const loadOrders = useCallback(() => api<StaffOrder[]>("orders").then(setOrders).catch(failure), [api]);
+  const orderRevision = useRef(0);
+  const retryRestaurantOrders = useRef<(() => Promise<void>) | null>(null);
+  const applyOrders = useCallback((snapshot: StaffOrder[]) => {
+    orderRevision.current++;
+    setOrders(snapshot);
+    setOrdersLoaded(true);
+    setOrdersUnavailable(false);
+  }, []);
+  const loadOrders = useCallback(async () => {
+    const revision = orderRevision.current;
+    try {
+      const signal = AbortSignal.timeout(8000);
+      const [snapshot, attention] = await Promise.all([
+        api<StaffOrder[]>("orders", "GET", undefined, signal),
+        role === "admin" ? api<StaffOrder[]>("orders?attention=1", "GET", undefined, signal) : undefined,
+      ]);
+      if (revision !== orderRevision.current) return;
+      applyOrders(snapshot);
+      if (attention) setAttentionOrders(attention);
+    } catch {
+      if (revision === orderRevision.current) setOrdersUnavailable(true);
+    }
+  }, [api, applyOrders, role]);
   const suffix = role === "admin" && venue ? `?restaurant=${encodeURIComponent(venue)}` : "";
   const loadRows = useCallback(() => api<Row[]>(`${collection}${suffix}`).then(setRows).catch(failure), [api, collection, suffix]);
-  const loadSupport = useCallback(() => api<Row[]>("support").then(setTickets).catch(failure), [api]);
+  const loadSupport = useCallback(() => api<Row[]>("support").then(rows => {
+    setTickets(rows);
+    setTicketsLoaded(true);
+  }).catch(failure), [api]);
   useEffect(() => {
     if (role === "admin") api<typeof venues>("restaurants").then(setVenues).catch(failure);
     else if (!restricted) {
-      api<typeof blank | null>("restaurant").then(data => setSettings({ ...blank, ...data })).catch(failure);
+      const revision = intakeRevision.current;
+      api<typeof blank | null>("restaurant").then(data => {
+        if (revision === intakeRevision.current) setSettings({ ...blank, ...data });
+      }).catch(failure);
       if (owner) api<{ enabled: boolean; ready: boolean }>("connect").then(setConnect).catch(failure);
     }
   }, [api, role, owner, restricted]);
   useEffect(() => {
+    if (tab !== "orders" || role !== "business" || restricted || busy) return;
+    let active = true;
+    let pending = false;
+    async function refreshIntake() {
+      if (pending) return;
+      pending = true;
+      const revision = intakeRevision.current;
+      try {
+        const current = await api<typeof blank | null>("restaurant", "GET", undefined, AbortSignal.timeout(8000));
+        if (active && revision === intakeRevision.current) setSettings({ ...blank, ...current });
+      } catch {
+        // Keep the last confirmed intake setting until the next refresh.
+      } finally {
+        pending = false;
+      }
+    }
+    const timer = setInterval(refreshIntake, 10000);
+    window.addEventListener("focus", refreshIntake);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener("focus", refreshIntake);
+    };
+  }, [api, busy, restricted, role, tab]);
+  useEffect(() => {
     if (tab !== "orders" && tab !== "transactions") return;
     if (role === "business" && tab === "orders") {
-      const stream = new EventSource("/api/v1/business/orders/stream");
-      stream.onmessage = event => setOrders(JSON.parse(event.data));
-      stream.onerror = () => { void loadOrders(); };
-      return () => stream.close();
+      let stream: EventSource | null = null;
+      let active = true;
+      let live = false;
+      let polling = false;
+      let lastStreamEvent = 0;
+      setOrderConnection("connecting");
+      async function poll() {
+        if (!active || live || polling) return;
+        polling = true;
+        const startedAt = orderRevision.current;
+        try {
+          const snapshot = await api<StaffOrder[]>("orders", "GET", undefined, AbortSignal.timeout(8000));
+          if (active && startedAt === orderRevision.current) {
+            applyOrders(snapshot);
+            setOrderConnection("polling");
+          }
+        } catch {
+          if (active && startedAt === orderRevision.current) {
+            setOrdersUnavailable(true);
+            setOrderConnection("unavailable");
+          }
+        } finally {
+          polling = false;
+        }
+      }
+      function connect() {
+        if (typeof EventSource === "undefined") return;
+        stream?.close();
+        const connection = new EventSource("/api/v1/business/orders/stream");
+        stream = connection;
+        lastStreamEvent = Date.now();
+        connection.onmessage = event => {
+          if (!active || stream !== connection) return;
+          try {
+            const snapshot: unknown = JSON.parse(event.data);
+            if (!Array.isArray(snapshot)) throw new Error("Invalid order snapshot");
+            lastStreamEvent = Date.now();
+            live = true;
+            applyOrders(snapshot);
+            setOrderConnection("live");
+          } catch {
+            live = false;
+            void poll();
+          }
+        };
+        connection.addEventListener("heartbeat", () => {
+          if (stream === connection && live) lastStreamEvent = Date.now();
+        });
+        connection.onerror = () => {
+          if (!active || stream !== connection) return;
+          if (live) setOrderConnection("connecting");
+          live = false;
+          void poll();
+        };
+      }
+      function reconnect() {
+        live = false;
+        connect();
+        void poll();
+      }
+      window.addEventListener("online", reconnect);
+      retryRestaurantOrders.current = poll;
+      connect();
+      void poll();
+      const timer = setInterval(() => {
+        if (stream && Date.now() - lastStreamEvent >= 15000) {
+          live = false;
+          setOrderConnection("connecting");
+          connect();
+        }
+        void poll();
+      }, 10000);
+      return () => {
+        active = false;
+        retryRestaurantOrders.current = null;
+        window.removeEventListener("online", reconnect);
+        clearInterval(timer);
+        stream?.close();
+      };
     }
     void loadOrders();
     const timer = setInterval(loadOrders, 10000);
     return () => clearInterval(timer);
-  }, [loadOrders, tab, role]);
+  }, [api, applyOrders, loadOrders, tab, role]);
   useEffect(() => {
     if (tab === "records") void loadRows();
     if (tab === "support") void loadSupport();
@@ -99,21 +426,14 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
     if (tab === "team" && owner) void api<TeamMember[]>("team").then(setTeam).catch(failure);
   }, [api, loadRows, loadSupport, tab, owner]);
 
-  async function run(work: () => Promise<void>) {
+  async function run(work: () => Promise<void>, announceSave = true) {
     setBusy(true); setError(""); setNotice("");
-    try { await work(); setNotice("Saved"); } catch (cause) { failure(cause); }
+    try { await work(); if (announceSave) setNotice("Saved"); } catch (cause) { failure(cause); }
     finally { setBusy(false); }
   }
 
-  function shareLocation(reference: string) {
-    if (!navigator.geolocation) { setError("Location is unavailable on this device."); return; }
-    navigator.geolocation.getCurrentPosition(position => void run(async () => {
-      await api(`orders/${encodeURIComponent(reference)}/location`, "PUT", { lat: position.coords.latitude, lng: position.coords.longitude });
-      await loadOrders();
-    }), () => setError("Allow location access to send the courier’s position."));
-  }
-
-  const selectedTicket = tickets.find(row => row.id === ticket);
+  const visibleTickets = supportReference ? tickets.filter(row => row.reference === supportReference) : tickets;
+  const selectedTicket = visibleTickets.find(row => row.id === ticket);
   function stagesFor(stage: Stage) {
     if (stage === "ready" || stage === "out_for_delivery") return [];
     const options = workflow[stage] ?? [];
@@ -130,22 +450,83 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
     })}</nav></aside>
     <main className="dispatch commerce-main">
     <header className="commerce-heading"><div><small>{role === "business" ? "Restaurant workspace" : "Administration"}</small>
-      <h1>{tab === "orders" ? "Order overview" : label(tab)}</h1></div>
+      <h1>{tab === "orders" ? orderText("Order overview") : label(tab)}</h1></div>
+      {(tab === "orders" || tab === "restaurant") && <select aria-label="Language / Sprache" value={orderLanguage} onChange={event => {
+        const language = event.target.value === "de" ? "de" : "en";
+        localStorage.setItem("yespizz-staff-language", language);
+        setOrderLanguage(language);
+      }}><option value="en">English</option><option value="de">Deutsch</option></select>}
+      {(tab === "orders" || tab === "restaurant") && role === "business" && (owner || staffRole === "manager") && settings && <div>
+        <p role="status">{orderText(settings.accepting ? "Accepting orders" : "Order intake paused")}</p>
+        <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void run(async () => {
+          const updated = await api<typeof blank>("restaurant", "PATCH", { accepting: !settings.accepting });
+          intakeRevision.current++;
+          setSettings({ ...blank, ...updated });
+        }, false)}>{orderText(settings.accepting ? "Pause incoming orders" : "Resume incoming orders")}</Button>
+      </div>}
       {staffRole !== "kitchen" && <a href="/dashboard/dispatch"><MapPin size={16}/> Delivery map</a>}</header>
-    {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+    {tab === "orders" && role === "business" && orderConnection !== "live" && <p role="status" lang={orderLanguage === "de" ? "de-AT" : "en"}>
+      {orderConnection === "connecting" ? orderText("Connecting to orders…") : orderConnection === "polling" ? orderText("Orders refresh every 10 seconds while the live connection reconnects.") : orderText("Orders could not be refreshed. Showing the last loaded orders while retrying.")}
+    </p>}
+    {tab === "orders" && role === "business" && orderConnection === "unavailable" &&
+      <Button size="sm" variant="secondary" onPress={() => void retryRestaurantOrders.current?.()}>{orderText("Try again")}</Button>}
+    {role === "admin" && ordersUnavailable && (tab === "orders" || tab === "transactions") &&
+      <div role="status">
+        <p>{orderText(ordersLoaded ? "Orders could not be refreshed. Showing the last loaded orders while retrying." : "Orders could not be loaded. Retrying…")}</p>
+        <Button size="sm" variant="secondary" onPress={() => void loadOrders()}>{orderText("Try again")}</Button>
+      </div>}
+    {error && <p role="alert">{orderText(error)}</p>}{notice && <p role="status">{orderText(notice)}</p>}
     {tab === "orders" && <div className="commerce-metrics">{queues.map(({title, stages, icon: Icon}) =>
-      <Button key={title} variant="secondary" aria-pressed={queue === title} onPress={() => setQueue(queue === title ? "" : title)}>
-        <span><Icon size={18}/>{title}</span><strong>{orders.filter(order => stages.includes(order.stage)).length}</strong>
-      </Button>)}</div>}
+      <Button key={title} variant="secondary" aria-pressed={queue === title} onPress={() => {
+        setAttentionOnly(false);
+        setFoundOrder(null);
+        setQueue(queue === title ? "" : title);
+      }}>
+        <span><Icon size={18}/>{orderText(title)}</span><strong>{orders.filter(order => stages.includes(order.stage)).length}</strong>
+      </Button>)}{role === "admin" && <Button variant="secondary" aria-pressed={attentionOnly} onPress={() => {
+        setQueue("");
+        setFoundOrder(null);
+        setAttentionOnly(!attentionOnly);
+      }}>{orderText("Needs attention")} <strong>{attentionOrders?.length === 250 ? "250+" : attentionOrders?.length ?? "…"}</strong></Button>}</div>}
     <div className={tab === "orders" && role === "business" && staffRole !== "kitchen" ? "commerce-columns" : undefined}>
     <div className="commerce-content">
-    {tab === "orders" && <header><h2>{queue || "All orders"}</h2>{queue && <Button size="sm" variant="ghost" onPress={() => setQueue("")}>Show all</Button>}</header>}
-    {tab === "orders" && (visibleOrders.length ? visibleOrders.map(order => <Card key={order.reference}><Card.Content>
-      <small className="commerce-ref">{order.reference}</small><h2>{order.owner === "yespizz" && order.stage === "received" ? "Awaiting restaurant acceptance" : label(order.stage)}</h2>
-      <p>{money(order.total)} · {label(order.paymentStatus)} · {[order.address.line, order.address.postalCode, order.address.city].filter(Boolean).join(", ")}</p>
-      <Button size="sm" variant="secondary" onPress={() => { setSelectedStage(""); setActive(active === order.reference ? "" : order.reference); }}>Order details</Button>
+    {tab === "orders" && role === "admin" && <form onSubmit={event => {
+      event.preventDefault();
+      setFoundOrder(null);
+      void run(async () => {
+        const result = await api<StaffOrder>(`orders/${encodeURIComponent(referenceQuery.trim())}`);
+        setFoundOrder(result);
+        setSelectedStage("");
+        setActive(result.reference);
+      }, false);
+    }}>
+      <label>{orderText("Order number")}<Input type="search" required maxLength={100} value={referenceQuery} onChange={event => setReferenceQuery(event.target.value)}/></label>
+      <Button type="submit" isDisabled={busy || !referenceQuery.trim()}>{orderText("Find order")}</Button>
+      {foundOrder && <Button type="button" variant="ghost" onPress={() => { setFoundOrder(null); setReferenceQuery(""); }}>{orderText("Clear search")}</Button>}
+    </form>}
+    {tab === "orders" && <header><h2 ref={searchResultHeading} tabIndex={foundOrder ? -1 : undefined}>{foundOrder ? orderText("Search result") : attentionOnly ? orderText("Orders needing attention") : orderText(queue || "All orders")}</h2>{queue && !foundOrder && <Button size="sm" variant="ghost" onPress={() => setQueue("")}>{orderText("Show all")}</Button>}</header>}
+    {tab === "orders" && ((ordersLoaded || !ordersUnavailable || visibleOrders.length > 0) && (visibleOrders.length ? visibleOrders.map(order => <Card key={order.reference}><Card.Content>
+      <small className="commerce-ref">{order.reference}</small><h2>{order.owner === "yespizz" && order.stage === "received" ? orderText("Awaiting restaurant acceptance") : orderText(order.stage, label(order.stage))}</h2>
+      <p>{money(order.total)} · {orderText(order.paymentStatus, label(order.paymentStatus))} · {[order.address.line, order.address.postalCode, order.address.city].filter(Boolean).join(", ")}</p>
+      {role === "admin" && orderAttention(order) && <p><strong>{orderText(orderAttention(order) ?? "")}</strong></p>}
+      <p>{orderText("Placed")} <time dateTime={order.date}>{orderTimes[orderLanguage]!.format(new Date(order.date))}</time>
+        {activeStages.has(order.stage) && <> · {orderText("Due")} <time dateTime={deliveryDeadline(order)}>{orderTimes[orderLanguage]!.format(new Date(deliveryDeadline(order)))}</time>
+          {Date.parse(deliveryDeadline(order)) < Date.now() && <> · {orderText("Overdue")}</>}</>}
+      </p>
+      <Button size="sm" variant="secondary" aria-expanded={active === order.reference}
+        aria-controls={`order-details-${order.reference}`} aria-label={`${orderText("Order details")} · ${order.reference}`}
+        onPress={() => { setSelectedStage(""); setActive(active === order.reference ? "" : order.reference); }}>{orderText("Order details")}</Button>
+      <div id={`order-details-${order.reference}`} hidden={active !== order.reference}>
       {active === order.reference && <>
         <p>{order.name} {order.phone}</p><p>{order.address.deliveryNotes}</p>
+        {role === "admin" && <Button size="sm" variant="secondary" onPress={() => {
+          chooseTicket("");
+          setSupportReference(order.reference);
+          setTab("support");
+        }}>{orderText("Support for this order")}</Button>}
+        <details><summary>{orderText("Order timeline")}</summary><ol>{order.events.map((event, index) =>
+          <li key={index}><time dateTime={event.at}>{orderTimes[orderLanguage]!.format(new Date(event.at))}</time>{" · "}{orderText(event.stage, label(event.stage))}{event.reason && ` · ${event.reason}`}</li>
+        )}</ol></details>
         <ul>{order.lines.map((line, index) => <li key={`${line.id}-${index}`}>{line.quantity} × {line.name}{line.size && ` · ${line.size}`}{line.toppings.length > 0 && ` · +${line.toppings.join(", ")}`}{line.removed.length > 0 && ` · −${line.removed.join(", ")}`}</li>)}</ul>
         {stagesFor(order.stage).length > 0 && <form onSubmit={event => {
           event.preventDefault(); const data = new FormData(event.currentTarget); const stage = data.get("stage");
@@ -154,58 +535,129 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
             await loadOrders();
           });
         }}>
-          <label>Status <select key={order.stage} name="stage" onChange={event => setSelectedStage(event.target.value)}>{stagesFor(order.stage).map(stage => <option value={stage} key={stage}>{label(stage)}</option>)}</select></label>
-          {order.stage === "received" && <label>ETA (minutes)<Input name="eta" type="number" min={5} max={240} /></label>}
-          {stagesFor(order.stage).includes(selectedStage as Stage) && ["rejected", "cancelled"].includes(selectedStage) && <label>Reason for declining or cancelling<Input name="reason" maxLength={500} /></label>}
-          <Button type="submit" size="sm" isDisabled={busy}>Update status</Button>
+          <label>{orderText("Status")} <select key={order.stage} name="stage" onChange={event => setSelectedStage(event.target.value)}>{stagesFor(order.stage).map(stage => <option value={stage} key={stage}>{orderText(stage, label(stage))}</option>)}</select></label>
+          {order.stage === "received" && <label>{orderText("ETA (minutes)")}<Input name="eta" type="number" min={5} max={240} /></label>}
+          {stagesFor(order.stage).includes(selectedStage as Stage) && ["rejected", "cancelled"].includes(selectedStage) && <label>{orderText("Reason for declining or cancelling")}<Input name="reason" maxLength={500} /></label>}
+          <Button type="submit" size="sm" isDisabled={busy}>{orderText("Update status")}</Button>
         </form>}
 
-        {staffRole !== "kitchen" && order.stage === "out_for_delivery" && order.courierId && <Button size="sm" variant="outline" onPress={() => shareLocation(order.reference)} isDisabled={busy}>Share current location</Button>}
         {role === "admin" && ["paid", "refund_failed"].includes(order.paymentStatus) && ["cancelled", "rejected", "delivered"].includes(order.stage) &&
-          <Button variant="danger" size="sm" isDisabled={busy} onPress={() => { if (window.confirm("Issue a full refund for this order?")) void run(async () => { await api(`orders/${encodeURIComponent(order.reference)}/refunds`, "POST", {}); await loadOrders(); }); }}>Refund</Button>}
+          <Button variant="danger" size="sm" isDisabled={busy} onPress={() => {
+            if (!window.confirm(`Refund ${money(order.total)} for order ${order.reference}?`)) return;
+            void run(async () => {
+              const endpoint = `orders/${encodeURIComponent(order.reference)}`;
+              await api(`${endpoint}/refunds`, "POST", {});
+              if (foundOrder) setFoundOrder(await api<StaffOrder>(endpoint));
+              await loadOrders();
+            });
+          }}>{orderText("Refund")}</Button>}
       </>}
-    </Card.Content></Card>) : <p className="commerce-empty"><Inbox size={24}/>{queue ? "No orders in this stage." : "No orders yet."}</p>)}
-    {tab === "restaurant" && !settings && !error && <p role="status">Loading restaurant settings…</p>}
+      </div>
+    </Card.Content></Card>) : <p className="commerce-empty" role="status"><Inbox size={24}/>{!ordersLoaded ? orderText("Loading orders…") : attentionOnly ? attentionOrders === null ? orderText("Loading orders needing attention…") : orderText("No orders need attention.") : queue ? orderText("No orders in this stage.") : orderText("No orders yet.")}</p>))}
+    {tab === "restaurant" && !settings && !error && <p role="status">{orderText("Loading restaurant settings…")}</p>}
     {tab === "restaurant" && settings && <Card><Card.Content><form onSubmit={event => {
       event.preventDefault();
       const fields = new FormData(event.currentTarget);
+      const opening = JSON.parse(String(fields.get("opening"))) as OpeningHours | null;
+      if (opening && Object.values(opening).some(periods => periods.some(([start, end]) => start >= end))) {
+        setError("Closing time must be later than opening time.");
+        return;
+      }
       void run(async () => {
-        const updated = await api<typeof blank>("restaurant", "PATCH", { ...settings, accepting: fields.has("accepting"),
+        const updated = await api<typeof blank>("restaurant", "PATCH", {
           line: fields.get("line"), phone: fields.get("phone"), etaMinutes: Number(fields.get("etaMinutes")),
           slotCapacity: Number(fields.get("slotCapacity")), minimum: Math.round(Number(fields.get("minimum")) * 100),
-          opening: JSON.parse(String(fields.get("opening"))), closedDates: JSON.parse(String(fields.get("closedDates"))) });
+          fee: Math.round(Number(fields.get("fee")) * 100),
+          deliveryTaxRate: fields.get("deliveryTaxRate") ? Math.round(Number(fields.get("deliveryTaxRate")) * 100) : null,
+          opening, closedDates: JSON.parse(String(fields.get("closedDates"))) });
+        intakeRevision.current++;
         setSettings({ ...blank, ...updated });
       });
-    }}><h2>Order availability</h2>
-      <label><input type="checkbox" name="accepting" defaultChecked={settings.accepting}/> Accept incoming orders</label>
+    }}><h2>{orderText("Order availability")}</h2>
       <div className="commerce-fields">
-        <label>Preparation and delivery (minutes)<Input type="number" name="etaMinutes" min={5} max={240} required defaultValue={String(settings.etaMinutes)}/></label>
-        <label>Orders per time slot<Input type="number" name="slotCapacity" min={1} max={500} required defaultValue={String(settings.slotCapacity)}/></label>
-        <label>Minimum order (€)<Input type="number" name="minimum" min={0} max={1000} step=".01" required defaultValue={String(settings.minimum / 100)}/></label>
-        <label>Restaurant phone<Input type="tel" name="phone" defaultValue={settings.phone}/></label>
+        <label>{orderText("Preparation and delivery (minutes)")}<Input type="number" name="etaMinutes" min={5} max={240} required defaultValue={String(settings.etaMinutes)}/></label>
+        <label>{orderText("Orders per time slot")}<Input type="number" name="slotCapacity" min={1} max={500} required defaultValue={String(settings.slotCapacity)}/></label>
+        <label>{orderText("Minimum order (€)")}<Input type="number" name="minimum" min={0} max={1000} step=".01" required defaultValue={String(settings.minimum / 100)}/></label>
+        <label>{orderText("Delivery fee (€)")}<Input type="number" name="fee" min={0} max={1000} step=".01" required defaultValue={String(settings.fee / 100)}/></label>
+        <label>{orderText("VAT included in delivery fee (%)")}<Input type="number" name="deliveryTaxRate" min={0} max={100} step=".01"
+          defaultValue={settings.deliveryTaxRate === undefined ? "" : String(settings.deliveryTaxRate / 100)}/></label>
+        <label>{orderText("Restaurant phone")}<Input type="tel" name="phone" defaultValue={settings.phone}/></label>
       </div>
-      <label>Restaurant address<Input name="line" defaultValue={settings.line}/></label>
-      <details><summary>Opening hours and closures</summary>
-        <label>Weekly hours (Vienna time)<TextArea rows={4} name="opening" defaultValue={JSON.stringify(settings.opening, null, 2)}/></label>
-        <label>Closed dates (YYYY-MM-DD list)<TextArea rows={2} name="closedDates" defaultValue={JSON.stringify(settings.closedDates)}/></label>
-      </details>
-      <Button type="submit" isDisabled={busy}>Save restaurant settings</Button>
+      <label>{orderText("Restaurant address")}<Input name="line" defaultValue={settings.line}/></label>
+      <OpeningHoursFields key={JSON.stringify([settings.opening, settings.closedDates])} opening={settings.opening} closedDates={settings.closedDates} t={orderText} lang={orderLanguage === "de" ? "de-AT" : "en"}/>
+      <Button type="submit" isDisabled={busy}>{orderText("Save restaurant settings")}</Button>
     </form></Card.Content></Card>}
     {tab === "restaurants" && <div><a className="commerce-link" href="/dashboard/restaurants/new">Add restaurant</a><ul className="commerce-list">{venues.map(shop => <li key={shop.owner}>{shop.name}{" "}<Button size="sm" onPress={() => { setVenue(shop.owner); setTab("records"); }}>Manage records</Button>{" "}<Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void run(async () => { await api(`restaurants/${encodeURIComponent(shop.owner)}`, "PATCH", { accepting: false }); })}>Pause orders</Button></li>)}</ul></div>}
     {tab === "records" && <Card><Card.Content>
       {role === "admin" && <label>Restaurant <select value={venue} onChange={event => { setVenue(event.target.value); setEditor(""); }}><option value="">Global</option>{venues.map(shop => <option key={shop.owner} value={shop.owner}>{shop.name}</option>)}</select></label>}
       <label>Records <select value={collection} onChange={event => { chooseCollection(event.target.value); setEditId(""); setEditor(""); }}>{collections.filter(value => role === "admin" || value !== "team").map(value => <option key={value} value={value}>{label(value)}</option>)}</select></label>
       {collection === "reviews" ? <ul className="commerce-list">{rows.filter(row => typeof row.text === "string").map(row => <li key={row.id}><div><strong>{String(row.rating)}/5</strong><p>{String(row.text)}</p><small>{row.published ? "Published" : "Awaiting approval"}</small></div><Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void run(async () => { await api(`${collection}/${encodeURIComponent(row.id)}${suffix}`, "PATCH", { published: !row.published }); await loadRows(); })}>{row.published ? "Unpublish" : "Publish review"}</Button></li>)}</ul> : <ul>{rows.map(row => <li key={row.id}><Button size="sm" variant="secondary" onPress={() => { setEditId(row.id); setEditor(JSON.stringify(row, null, 2)); }}>{String(row.name || row.id)}</Button></li>)}</ul>}
-      {editor ? <form onSubmit={event => { event.preventDefault(); void run(async () => {
+      {collection === "menu-items" && rows.length > 0 && <ul className="commerce-list" aria-label="Menu availability">
+        {rows.map(row => <li key={row.id}>
+          <span>{String(row.name || row.id)} · {row.available === false ? "Sold out" : "Available"}</span>
+          <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void run(async () => {
+            await api(`menu-items/${encodeURIComponent(row.id)}${suffix}`, "PATCH", { available: row.available === false });
+            await loadRows();
+          })}>{row.available === false ? "Make available" : "Mark sold out"}</Button>
+          {role === "admin" && !venue && <details>
+            <summary>Shared menu price and allergens</summary>
+            <form key={JSON.stringify([row.price, row.taxRate, row.allergens])} onSubmit={event => {
+              event.preventDefault();
+              const fields = new FormData(event.currentTarget);
+              const allergens = String(fields.get("allergens") ?? "").split("\n").map(value => value.trim()).filter(Boolean);
+              const taxRate = String(fields.get("taxRate") ?? "").trim();
+              void run(async () => {
+                await api(`menu-items/${encodeURIComponent(row.id)}`, "PATCH", {
+                  allergens,
+                  price: Math.round(Number(fields.get("price")) * 100),
+                  taxRate: taxRate ? Math.round(Number(taxRate) * 100) : null,
+                });
+                await loadRows();
+              });
+            }}>
+              <label>Gross price (€)<Input name="price" type="number" min=".01" max={1000} step=".01" required
+                defaultValue={typeof row.price === "number" ? String(row.price / 100) : ""}/></label>
+              <label>Included VAT rate (%)<Input name="taxRate" type="number" min={0} max={100} step=".01"
+                defaultValue={typeof row.taxRate === "number" ? String(row.taxRate / 100) : ""}/></label>
+              <label>Verified allergens for {String(row.name || row.id)} (one per line)
+                <TextArea name="allergens" rows={3} defaultValue={Array.isArray(row.allergens) ? row.allergens.join("\n") : ""}/>
+              </label>
+              <Button size="sm" variant="secondary" type="submit" isDisabled={busy}>Save menu details</Button>
+            </form>
+          </details>}
+        </li>)}
+      </ul>}
+      {editor ? <form key={`${collection}:${editId}`} onSubmit={event => { event.preventDefault();
+        const fields = new FormData(event.currentTarget);
+        void run(async () => {
         const value = JSON.parse(editor) as Row; const id = editId || value.id;
-        await api(`${collection}${id ? `/${encodeURIComponent(id)}` : ""}${suffix}`, id ? "PATCH" : "POST", value);
+        const optionalNumber = (name: string, scale = 1) => {
+          const raw = String(fields.get(name) ?? "").trim();
+          return raw ? Math.round(Number(raw) * scale) : null;
+        };
+        const payload = collection === "delivery-zones" ? {
+          name: fields.get("name"),
+          prefixes: String(fields.get("prefixes") ?? "").split(/\s+/).filter(Boolean),
+          active: fields.has("active"),
+          minimum: optionalNumber("minimum", 100),
+          fee: optionalNumber("fee", 100),
+          etaMinutes: optionalNumber("etaMinutes"),
+        } : value;
+        await api(`${collection}${id ? `/${encodeURIComponent(id)}` : ""}${suffix}`, id ? "PATCH" : "POST", payload);
         setEditor(""); setEditId(""); await loadRows();
-      }); }}><label>Record fields (JSON)<TextArea rows={10} value={editor} onChange={event => setEditor(event.target.value)} /></label>
+      }); }}>{collection === "delivery-zones" ? <DeliveryZoneFields initial={JSON.parse(editor) as Row}/> :
+        <label>Record fields (JSON)<TextArea rows={10} value={editor} onChange={event => setEditor(event.target.value)} /></label>}
         <Button type="submit" isDisabled={busy}>Save record</Button>{" "}
         {editId && <Button variant="danger" isDisabled={busy} onPress={() => { if (window.confirm("Delete this record?")) void run(async () => { await api(`${collection}/${encodeURIComponent(editId)}${suffix}`, "DELETE"); setEditor(""); await loadRows(); }); }}>Delete</Button>}
       </form> : <Button onPress={() => { setEditId(""); setEditor(JSON.stringify(defaults[collection] ?? { name: "" }, null, 2)); }}>Add record</Button>}
     </Card.Content></Card>}
-    {tab === "support" && <Card><Card.Content>{tickets.length === 0 && <p>No support tickets.</p>}<ul>{tickets.map(row => <li key={row.id}><Button size="sm" variant="secondary" onPress={() => chooseTicket(row.id)}>{String(row.reference || row.id)} · {String(row.status)}</Button></li>)}</ul>
+    {tab === "support" && <Card><Card.Content>
+      {supportReference && <p>Order {supportReference}{" "}
+        <Button size="sm" variant="ghost" onPress={() => setSupportReference("")}>Show all tickets</Button>
+      </p>}
+      {!ticketsLoaded && !error && <p role="status">Loading support tickets…</p>}
+      {ticketsLoaded && visibleTickets.length === 0 && <p role="status">{supportReference ? "No support tickets for this order." : "No support tickets."}</p>}
+      <ul>{visibleTickets.map(row => <li key={row.id}><Button size="sm" variant="secondary" onPress={() => chooseTicket(row.id)}>{String(row.reference || row.id)} · {String(row.status)}</Button></li>)}</ul>
       {selectedTicket && <form key={ticket} onSubmit={event => {
         event.preventDefault(); const form = event.currentTarget; const data = new FormData(form);
         void run(async () => { await api(`support/${encodeURIComponent(ticket)}`, "PATCH", { status: data.get("status"), text: data.get("reply") }); form.reset(); await loadSupport(); });
@@ -217,7 +669,7 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
     {tab === "transactions" && <>{connect?.enabled && <p>{connect.ready ? "Stripe payouts connected" : <Button isDisabled={busy} onPress={() => void run(async () => {
       const { url } = await api<{ url: string }>("connect", "POST", {}); window.location.assign(url);
     })}>Set up Stripe payouts</Button>}</p>}
-      <ul className="commerce-list">{orders.map(order => <li key={order.reference}><span>{order.reference}<small>{label(order.paymentStatus)}</small></span><strong>{money(order.total)}</strong></li>)}</ul>{!orders.length && <p>No transactions yet.</p>}</>}
+      <ul className="commerce-list">{orders.map(order => <li key={order.reference}><span>{order.reference}<small>{orderText(order.paymentStatus, label(order.paymentStatus))}</small></span><strong>{money(order.total)}</strong></li>)}</ul>{!orders.length && <p>No transactions yet.</p>}</>}
     {tab === "reports" && !report && !error && <p role="status">Loading sales report…</p>}
     {tab === "reports" && report && <Card><Card.Content>
       <h2>Sales by day</h2><p>{report.from} – {report.through} (UTC)</p>

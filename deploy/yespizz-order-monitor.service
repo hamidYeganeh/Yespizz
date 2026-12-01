@@ -1,0 +1,14 @@
+[Unit]
+Description=Check Yespizz staging orders for operational attention
+
+[Service]
+Type=oneshot
+User=yespizz
+Group=yespizz
+WorkingDirectory=/opt/yespizz/current
+EnvironmentFile=/etc/yespizz/staging.env
+ExecStart=/usr/bin/env node /opt/yespizz/current/scripts/monitor-orders.mjs
+NoNewPrivileges=yes
+StateDirectory=yespizz-order-monitor
+StateDirectoryMode=0700
+UMask=0077

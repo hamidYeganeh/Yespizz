@@ -4,6 +4,12 @@
 .home-feed h1 {font-size:1.6rem;font-weight:900;font-style:italic;letter-spacing:-.05em}
 .home-bell,.home-dish>.button {display:grid;place-items:center;background:var(--surface-secondary);width:3rem;height:3rem;border-radius:50%;font-size:1.35rem}
 .home-search {margin-block:var(--home-gap)}
+.home-delivery {margin-block:var(--home-gap);padding:1rem;border:1px solid var(--separator);border-radius:1rem}
+.home-delivery summary {cursor:pointer;font-weight:600}
+.home-delivery form {display:flex;align-items:end;gap:.75rem;flex-wrap:wrap;margin-block:1rem}
+.home-delivery label {display:grid;gap:.25rem}
+.home-delivery dl {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5rem}
+.home-delivery dd {margin:0;text-align:end}
 .home-search .search-field__group {background:var(--surface-secondary);border-radius:1rem}
 .home-search button[type=submit] {display:grid;place-items:center;color:var(--foreground)}
 .home-banner {aspect-ratio:2.1;display:flex;align-items:center;isolation:isolate;position:relative;overflow:hidden;border-radius:1.75rem;background:linear-gradient(115deg,var(--success),var(--accent));color:var(--accent-foreground);box-shadow:0 .6rem 1.5rem color-mix(in srgb,var(--success) 18%,transparent)}

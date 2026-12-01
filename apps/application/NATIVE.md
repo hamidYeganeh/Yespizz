@@ -4,6 +4,10 @@ Run these commands from `apps/application`. Checkout, accounts and menu routes u
 
 ## Android
 
+For Play uploads, set `YESPIZZ_ANDROID_VERSION_CODE` higher than the latest uploaded build and set `YESPIZZ_ANDROID_VERSION_NAME` to the release label. The defaults are code 1 and name 1.0 for local builds.
+
+For connected staging APKs, set `CAPACITOR_SERVER_URL` to the corresponding public HTTPS origin and run `npm run android:staging -w application` and `npm run android:staging -w courier` from the repository root. Set the origin separately for each build. The staging commands and the customer's signed release commands reject missing URLs and local HTTP URLs.
+
 For local emulator testing, start the application on port 7031 and run in PowerShell:
 
 ```powershell
@@ -22,6 +26,8 @@ Set `ANDROID_KEYSTORE_PATH` to the absolute path of your existing upload keystor
 From the repository root on Windows, run `npm run android:apk` or `npm run android:aab`. Under `apps/application/android/app/build/outputs/`, the files are `apk/release/app-release.apk` and `bundle/release/app-release.aab`.
 
 ## iOS
+
+From the repository root on macOS, run `npm run ios:sync:connected -w application` with the intended public HTTPS origin in `CAPACITOR_SERVER_URL`. The CI simulator build uses a fixture origin. For TestFlight, sync the actual origin, select the Apple team for `com.yespiz.application`, set a new build number and archive the App scheme for a generic iOS device. Validate the archive in Xcode Organizer before uploading through the authorized account.
 
 On macOS with Xcode installed:
 

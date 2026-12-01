@@ -1,0 +1,67 @@
+# Connected staging
+
+For local HTTP regression testing, run the demo launcher with fresh databases, then run `node scripts/verify-demo-http.mjs <path-to-demo.json>` using the credentials file it prints. The runner requires loopback origins and demo payment mode.
+
+Run the four Next.js apps and NestJS on the same persistent host. Use separate Vercel front-door projects for staging so existing domains can keep serving their current deployments. Each staging project needs a catch-all external rewrite from `/:path*` to the corresponding host HTTPS origin followed by `/:path*`. Route customer, admin, restaurant and courier traffic to ports 7031, 7032, 7033 and 7034 through the host reverse proxy. Keep NestJS on loopback port 7038. Disable proxy buffering on the restaurant order stream.
+
+Generate each front-door project's `vercel.json` with `node scripts/vercel-front-door.mjs <workspace> <host-https-origin> <public-vercel-https-origin>`. The generator prints the configuration and does not deploy it. Use the matching upstream for each workspace. The upstream hostname must differ from the public Vercel hostname to avoid redirecting proxy traffic back to the front door.
+
+If the persistent host uses Caddy, adapt `deploy/Caddyfile.example`. Replace each site hostname with its origin DNS record and each imported hostname with the corresponding public Vercel domain. The proxy pins the Host and forwarded protocol to those configured values so local same-origin checks see the browser-facing address. Validate the Caddyfile on the host, then test cookies, Stripe webhook forwarding and the restaurant event stream through Vercel.
+
+Use Node 24 and build with `npm run build --workspaces --if-present`. Start the web apps with their workspace start scripts and NestJS with `npm run start:prod -w api`. Supervise all five processes and set their production environment before starting them.
+
+On Linux with systemd, build each release under its own directory and point `/opt/yespizz/current` to that release. Put the shared settings from `deploy/staging.env.example` in `/etc/yespizz/staging.env` with restricted permissions. Make the data directory writable by the `yespizz` service account. Install `deploy/yespizz@.service` and start the instances `api`, `application`, `admin`, `business` and `courier`. The launch script binds all web listeners to loopback. Set up host HTTPS routing before wiring the four Vercel projects. To roll back an app-only change, point `current` back to the preceding compatible build, restart the instances and recheck the open orders.
+
+- Set the same absolute `ORDER_DATABASE_PATH` and `BUSINESS_DATABASE_PATH` wherever consumed. Configure persistent `ADMIN_DATABASE_PATH` and `AUTH_DATABASE_PATH` for NestJS.
+- Set `ADMIN_EMAIL` to the pilot administrator mailbox before the first boot. Existing installations keep the legacy administrator identity unless this setting is supplied. Changing the address changes which administrator session the API accepts. Rehearse an address change against a restored copy before applying it to an existing installation.
+- Set `YESPIZZ_API_URL` to the internal NestJS origin and configure `BETTER_AUTH_URL`, `ADMIN_AUTH_URL` and `BUSINESS_AUTH_URL` with the respective browser-facing Vercel origins. Check POST origin validation on each domain before giving access to testers.
+- Leave `COMMERCE_DATABASE_URL` and `COMMERCE_POSTGRES_URL` unset in this topology so public content reads the same SQLite records the panels write. Do not enable local demo checkout or the offline build flag.
+- Set Stripe Test credentials and register the customer webhook on the front-door domain. Configure test email delivery and any approved map or push integrations. Give the staging database its own storage directory.
+
+Run `node --env-file=/etc/yespizz/staging.env scripts/check-staging.mjs` before starting staging. The check reports variable names and configuration problems without printing values. The systemd unit repeats the check as the service account. Create the writable data directory before starting any instance. A passing check validates local configuration. Provider access and the four public endpoints are verified during the staging smoke test.
+
+For a coordinated restore rehearsal, pause writes across all five services and run `node scripts/backup-sqlite.mjs /secure/backups/pilot-YYYY-MM-DD` with the four absolute database paths set. The destination must be a new directory. Only use snapshots containing `complete.json`, which is created after all copies pass SQLite's integrity check. Keep the parent directory restricted to the backup operator. Run `node scripts/restore-sqlite.mjs /secure/backups/pilot-YYYY-MM-DD /secure/rehearsal/pilot-YYYY-MM-DD`. Use a new directory. Start isolated processes with the four paths printed after verification succeeds. Discard the restore directory if the command fails. Verify a known account, order and support record, then compare their references and states. Keep the original files available for rollback.
+
+Before inviting testers, confirm that checkout can return to the public domain from Stripe and that the order stream reconnects or continues through polling. Build the connected Android packages using the commands in [the native guide](apps/application/NATIVE.md). Record the deployed commit, package version, test order reference and results for each role in the pilot checklist.
+
+Run `node --env-file=/etc/yespizz/staging.env scripts/smoke-staging.mjs` from outside the persistent host to verify the four HTTPS entry points, order storage, payment configuration, shared menu and courier session requirement. The read-only probe also checks that checkout is accepting orders with demo payment disabled. The pilot purchase still verifies an actual Stripe Test transaction, sessions, fulfillment and the native apps.
+
+Run `node scripts/monitor-orders.mjs` periodically with `ORDER_DATABASE_PATH` set on the persistent host. Wire exit code 1 to the on-call order alert and exit code 2 to a monitoring failure alert. Exit code 0 means the query succeeded and found no flagged orders. Output contains only counts grouped by order and payment status. The operator can inspect individual orders in the admin attention queue.
+
+For a pilot report, run `node scripts/pilot-order-report.mjs <start-ISO> <end-ISO>` against the dedicated pilot database. It reports orders created within the interval and their outcomes as of query time, including the share with confirmed payment and average time from payment confirmation to acceptance. Use separate pilot storage to keep local demo orders out of the report.
+
+The delivery measure compares completed deliveries with the initial target saved in the order. Scheduled orders use the booked time. Immediate orders use payment confirmation time plus the original estimated minutes. Later courier estimates do not change this baseline. Deliveries missing a usable target or completion event are excluded from the rate and remain visible in the total delivered count.
+
+Run the same smoke command with `--sessions` and supply `PILOT_CUSTOMER_EMAIL`, `PILOT_CUSTOMER_PASSWORD`, `PILOT_ADMIN_EMAIL`, `PILOT_ADMIN_PASSWORD`, `PILOT_RESTAURANT_EMAIL` and `PILOT_RESTAURANT_PASSWORD` in the runner environment. Use dedicated staging accounts. The command signs in through each public domain and checks the returned cookie and account identity. Keep these credentials separate from the shared service configuration.
+
+For an assigned, paid pilot order, add `--order` to the smoke command. Supply `PILOT_ORDER_REFERENCE`, `PILOT_ORDER_TOTAL_CENTS`, `PILOT_ORDER_STAGE` and the active test rider's `PILOT_COURIER_SHIFT_TOKEN` as runner secrets. Use `ready` or `out_for_delivery` to compare the order across all four interfaces. Re-run at `delivered` to check the three interfaces that retain completed orders. Use the Stripe Test amount in cents and keep the rider session token out of shared reports.
+
+Add `--webhook` and supply `STRIPE_WEBHOOK_SECRET` to check that the public proxy preserves the POST body and Stripe signature header. It sends a probe with an event type that cannot update orders. Verify actual sender delivery and checkout events separately in Stripe Test.
+
+Add `--stream` to the session smoke command to check that the authenticated restaurant stream delivers its initial order snapshot and a heartbeat within fifteen seconds through the public proxy. During the pilot, also temporarily interrupt the stream and verify that the restaurant UI refreshes by polling and reconciles after reconnection.
+
+For connected Android pilot APKs, run the Build and test workflow manually with the customer and courier staging HTTPS origins. Download the two pilot APK artifacts from that workflow run. Each artifact name includes its app, run ID and attempt. Install them on test devices and record the workflow run alongside the order reference.
+
+Enable the optional signed customer bundle when the Android upload key is available. Set repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. The workflow verifies the AAB signature and saves the signed artifact without submitting it to Google Play.
+
+For an order owned by the pilot restaurant that was cancelled or rejected after payment, use the corresponding stage and set `PILOT_ORDER_PAYMENT_STATUS` to `refund_pending` or `refunded` to match the checkpoint. Compare the original order total with the receipt and verify the refund amount separately in Stripe Test.
+
+At the refunded checkpoint, add `--stripe-refund` and provide `PILOT_STRIPE_REFUND_ID` and a restricted Stripe Test key with refund read permission as `PILOT_STRIPE_READ_KEY` in the runner environment. The smoke check retrieves the refund and checks the order reference, success status, currency and full amount.
+
+Install `deploy/yespizz-order-monitor.service` and `deploy/yespizz-order-monitor.timer` in the systemd unit directory. Run `systemctl daemon-reload` and `systemctl enable --now yespizz-order-monitor.timer`. Forward monitor failures to the pilot on-call alert channel and verify receipt during the shift rehearsal. The unit logs grouped counts to the journal. Exit 1 means orders need attention. Exit 2 means the monitor could not read its database.
+
+Set `ORDER_ALERT_WEBHOOK` in the service environment to an HTTPS receiver that accepts the monitor JSON payload and returns a 2xx response. The monitor retries failed notifications and suppresses repeated identical reports until the counts change or recover. Verify delivery to the actual shift channel before accepting testers.
+
+While the pilot order is out for delivery, share location from the assigned device and add `--courier-location` to the order smoke check. It requires a location update within the last two minutes and compares its timestamp and routing status in the customer and courier responses.
+
+To validate all four Vercel mappings together, use `node scripts/vercel-front-door.mjs --all mapping.json`. Provide four JSON keys, `application`, `admin`, `business` and `courier`, each with `host` and `public` HTTPS origins. The output maps each role to its Vercel configuration. Save each config in its corresponding front-door project.
+
+Use `node scripts/vercel-front-door.mjs --caddy mapping.json` with that same mapping to generate the host Caddy configuration. Validate the output on the staging host before reloading Caddy.
+
+Set `YESPIZZ_RELEASE_ID` in the Caddy service environment to the deployed commit SHA and reload its configuration after changing releases. Set `PILOT_EXPECTED_RELEASE` to that SHA when running the public smoke check to verify that all four domains reach the proxy configured for the intended release. Repeat with the prior SHA during rollback rehearsal.
+
+During each host build, write the checked-out commit SHA followed by a newline to `.release-id` at the root of that release directory. The launcher reads it on process start. With `PILOT_EXPECTED_RELEASE` set, the smoke check requires the customer health response to report that SHA in its JSON as well as in the proxy header.
+
+From a fresh checkout in a new release directory, run `sh deploy/prepare-release.sh`. It builds the connected web services and API and writes `.release-id` only after a successful build of the clean checkout. Switch the host's current release pointer only after this step passes.
+
+CI runs `node scripts/demo.mjs --verify --verify-built` after the staging build. This runs the production build output with fresh loopback-only demo databases and simulated payments. The staging preflight rejects the built-verification flag.

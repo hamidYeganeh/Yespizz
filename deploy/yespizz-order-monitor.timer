@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Yespizz staging orders every minute
+
+[Timer]
+OnBootSec=1min
+OnCalendar=minutely
+AccuracySec=5s
+Persistent=yes
+
+[Install]
+WantedBy=timers.target

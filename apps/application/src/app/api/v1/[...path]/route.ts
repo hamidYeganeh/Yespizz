@@ -1,8 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { z } from "zod";
-import { authPost, authSession } from "../../../../../../../packages/staff/api-client";
-import { addressSchema, catalog, delivery, eligibleRestaurants, orderSchema, parse, quote, quoteSchema, restaurants, slots } from "@/lib/commerce";
+import { apiFetch, authPost, authSession } from "../../../../../../../packages/staff/api-client";
+import { addressSchema, catalog, delivery, orderSchema, parse, previewDelivery, quote, quoteSchema, quoteWithOffers, restaurants, slots } from "@/lib/commerce";
 import { CommerceError, customerOrders, findOrder, getRecord, insertOrder, publicOrder,
   rankOffers, records, saveOrder, transition, withCommerce, writeRecord } from "../../../../../../../packages/ui/src/commerce-store";
 import { businesses } from "../../../../../../../packages/ui/src/order-store";
@@ -48,7 +48,15 @@ async function handle(request: Request, path: string[]) {
   const url = new URL(request.url);
   if (rest.length) throw new CommerceError(404, "Endpoint not found.");
   if (collection === "webhooks" && id === "stripe" && !action && method === "POST") return stripeWebhook(request);
-  if (collection === "health" && !id && method === "GET") return withCommerce(() => ({ ok: true }));
+  if (collection === "health" && !id && method === "GET") {
+    const release = process.env.YESPIZZ_RUNNING_RELEASE ?? null;
+    withCommerce(() => undefined);
+    if (!release) return { ok: true, release };
+    const upstream = await apiFetch("/health/release", new Headers(), { signal: AbortSignal.timeout(4000) }).catch(() => null);
+    const apiRelease = upstream?.ok ? (await upstream.json().catch(() => null))?.release : null;
+    if (apiRelease !== release) throw new CommerceError(503, "The authentication service is unavailable or running a different release.");
+    return { ok: true, release, apiRelease };
+  }
   if (collection === "integrations" && id === "push" && !action && method === "GET") return { android: pushAvailable("android"), ios: pushAvailable("ios") };
   if (collection === "integrations" && id === "payments" && !action && method === "GET") return { enabled: paymentsAvailable() };
   if (collection === "locations" && id === "suggestions" && !action && method === "POST") return placeSuggestions(inputText((await jsonBody(request)).query, 150));
@@ -63,7 +71,13 @@ async function handle(request: Request, path: string[]) {
     const shop = shops.find(entry => entry.owner === id);
     if (!shop) throw new CommerceError(404, "Restaurant not found.");
     if (!action) return shop;
-    if (action === "delivery-slots") return slots(id);
+    if (action === "delivery-slots") {
+      const postalCode = url.searchParams.get("postalCode") ?? undefined;
+      if (postalCode !== undefined && !/^\d{4}$/.test(postalCode)) {
+        throw new CommerceError(400, "Enter a four-digit Austrian postcode.");
+      }
+      return slots(id, postalCode);
+    }
     if (action === "menu") {
       const search = url.searchParams.get("q")?.toLowerCase() ?? "";
       return catalog(id).filter(item => !search || item.name?.toLowerCase().includes(search));
@@ -74,6 +88,11 @@ async function handle(request: Request, path: string[]) {
     const item = owner && catalog(owner).find(entry => entry.id === id);
     if (!item) throw new CommerceError(404, "Menu item not found.");
     return item;
+  }
+  if (collection === "delivery" && id === "availability" && !action && method === "GET") {
+    const postalCode = url.searchParams.get("postalCode")?.trim() ?? "";
+    if (!/^\d{4}$/.test(postalCode)) throw new CommerceError(400, "Enter a four-digit Austrian postcode.");
+    return previewDelivery(postalCode);
   }
   if (collection === "delivery" && id === "availability" && !action && method === "POST") {
     const body = await jsonBody(request);
@@ -98,10 +117,8 @@ async function handle(request: Request, path: string[]) {
       if (previous) return verify(previous);
       if (!paymentsAvailable()) throw new CommerceError(503, "Checkout is temporarily unavailable.");
       input.owner = "yespizz";
-      const price = quote(input);
+      const { price, eligible } = quoteWithOffers(input);
       if (price.total !== input.expectedTotal) throw new CommerceError(409, "The total changed. Review the new price before paying.");
-      const eligible = eligibleRestaurants(input.address.postalCode, input.scheduledAt).filter(shop => shop.availability.minimum <= price.subtotal);
-      if (!eligible.length) throw new CommerceError(409, "No restaurant can deliver this order.");
       return withCommerce(db => {
         const existing = findOrder(db, input.reference);
         if (existing) return verify(existing);

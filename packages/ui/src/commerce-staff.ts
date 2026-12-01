@@ -1,13 +1,14 @@
 import "server-only";
 import {plan,shiftCode} from "./couriers";
 import { businesses } from "./order-store";
-import { CommerceError, hasOffer, findOrder, getRecord, publicOrder, records, saveOrder, staffOrders, transition, withCommerce,
+import { CommerceError, hasOffer, findOrder, getRecord, publicOrder, records, saveOrder, staffOrders, ordersNeedingAttention, transition, withCommerce,
   writeRecord, type Order, type RecordValue, type Stage } from "./commerce-store";
 import { inputText, jsonBody } from "./commerce-http";
 import { connectRestaurant, connectStatus, settleDelivery, refundPayment } from "./commerce-payment";
 import { supportFile, ticketsFor, updateTicket } from "./commerce-support";
 import { sendOrderPush } from "./commerce-push";
-import { courierEta } from "./commerce-routing";
+import { menu } from "./base-menu";
+import { orderLineName } from "./order-line-name";
 
 const resources = new Set(["menus", "menu-items", "categories", "toppings", "ingredients", "delivery-zones", "couriers",
   "shifts", "team", "promotions", "review-options", "cancellation-reasons", "content", "ads", "crm", "follow-ups",
@@ -35,18 +36,22 @@ function integer(value: unknown, fallback: number, minimum: number, max: number)
 }
 
 function restaurantSettings(body: RecordValue) {
-  const opening = body.opening;
+  const opening = body.opening === null ? undefined : body.opening;
   if (opening !== undefined && (!opening || typeof opening !== "object" || Array.isArray(opening) || Object.entries(opening).some(([day, entries]) =>
     !/^(mon|tue|wed|thu|fri|sat|sun)$/.test(day) || !Array.isArray(entries) || entries.some(pair =>
       !Array.isArray(pair) || pair.length !== 2 || !pair.every(hour => typeof hour === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(hour)) || pair[0] >= pair[1])))) {
     throw new CommerceError(400, "Enter opening periods such as 11:00–22:00.");
   }
-  if (body.closedDates !== undefined && (!Array.isArray(body.closedDates) || body.closedDates.some(day => typeof day !== "string" || !/^\d{4}-\d\d-\d\d$/.test(day)))) {
+  if (body.closedDates !== undefined && (!Array.isArray(body.closedDates) || body.closedDates.some(day => {
+    if (typeof day !== "string" || !/^\d{4}-\d\d-\d\d$/.test(day)) return true;
+    const date = new Date(day + "T00:00:00Z");
+    return !Number.isFinite(date.getTime()) || !date.toISOString().startsWith(day + "T");
+  }))) {
     throw new CommerceError(400, "Enter closures as YYYY-MM-DD dates.");
   }
   return { accepting: body.accepting === true, minimum: integer(body.minimum, 0, 0, 100000), fee: integer(body.fee, 0, 0, 100000),
     etaMinutes: integer(body.etaMinutes, 40, 5, 240), slotCapacity: integer(body.slotCapacity, 10, 1, 500),
-    deliveryTaxRate: body.deliveryTaxRate === undefined ? undefined : integer(body.deliveryTaxRate, 0, 0, 10000),
+    deliveryTaxRate: body.deliveryTaxRate == null ? undefined : integer(body.deliveryTaxRate, 0, 0, 10000),
     phone: inputText(body.phone, 50), line: inputText(body.line, 180), opening, closedDates: body.closedDates };
 }
 
@@ -57,13 +62,18 @@ function collectionValue(collection: string, body: RecordValue) {
       throw new CommerceError(400, "Enter valid Austrian postcode prefixes.");
     }
     return { name: inputText(body.name, 150), prefixes, active: body.active !== false,
-      ...(body.minimum !== undefined && { minimum: integer(body.minimum, 0, 0, 100000) }),
-      ...(body.fee !== undefined && { fee: integer(body.fee, 0, 0, 100000) }),
-      ...(body.etaMinutes !== undefined && { etaMinutes: integer(body.etaMinutes, 40, 5, 240) }) };
+      ...(body.minimum != null && { minimum: integer(body.minimum, 0, 0, 100000) }),
+      ...(body.fee != null && { fee: integer(body.fee, 0, 0, 100000) }),
+      ...(body.etaMinutes != null && { etaMinutes: integer(body.etaMinutes, 40, 5, 240) }) };
   }
   if (collection === "menu-items" || collection === "toppings") {
-    return { ...body, name: inputText(body.name, 120) || undefined,
-      ...(body.taxRate !== undefined && { taxRate: integer(body.taxRate, 0, 0, 10000) }),
+    if (collection === "menu-items" && body.allergens !== undefined &&
+        (!Array.isArray(body.allergens) || body.allergens.some(value => typeof value !== "string" || !value.trim() || value.trim().length > 80))) {
+      throw new CommerceError(400, "Enter allergen names of up to 80 characters.");
+    }
+    const { taxRate, ...fields } = body;
+    return { ...fields, name: inputText(body.name, 120) || undefined,
+      ...(taxRate != null && { taxRate: integer(taxRate, 0, 0, 10000) }),
       price: integer(body.price, 0, collection === "toppings" ? 0 : 1, 100000), available: body.available !== false };
   }
   if (collection === "promotions") return { name: inputText(body.name, 120), code: inputText(body.code, 80, true),
@@ -77,13 +87,12 @@ export async function staffCommerce(request: Request, path: string[], owner?: st
   const admin = owner === undefined;
   const scope = owner ?? "admin";
   const query = new URL(request.url).searchParams;
-  if (rest.length) throw new CommerceError(404, "Endpoint not found.");
+  if (!collection || rest.length) throw new CommerceError(404, "Endpoint not found.");
   if (owner !== undefined && role !== "owner") {
     if (role === "manager" && ["connect", "team"].includes(collection)) throw new CommerceError(403, "This requires the restaurant owner.");
     if (role !== "manager") {
       const canRead = method === "GET" && ["orders", "restaurant"].includes(collection);
-      const canOperate = collection === "orders" && (action === "status" && method === "PATCH" ||
-        role === "dispatch" && (action === "location" && method === "PUT" || action === "assignment" && method === "POST"));
+      const canOperate = collection === "orders" && action === "status" && method === "PATCH";
       if (!canRead && !canOperate && !(role==="dispatch" && collection==="courier-dispatch")) throw new CommerceError(403, "Your role cannot use this operation.");
     }
   }
@@ -102,13 +111,21 @@ export async function staffCommerce(request: Request, path: string[], owner?: st
           let previous = "";
           const encoder = new TextEncoder();
           const started = Date.now();
+          let lastSent = started;
           const publish = () => {
             try {
               if (request.signal.aborted || Date.now()-started > 60000) {
                 clearInterval(timer); controller.close(); return;
               }
               const snapshot = JSON.stringify(inbox());
-              if (previous !== snapshot) controller.enqueue(encoder.encode("data: "+snapshot+"\n\n"));
+              const now = Date.now();
+              if (previous !== snapshot) {
+                controller.enqueue(encoder.encode("data: " + snapshot + "\n\n"));
+                lastSent = now;
+              } else if (now - lastSent >= 5000) {
+                controller.enqueue(encoder.encode("event: heartbeat\ndata: {}\n\n"));
+                lastSent = now;
+              }
               previous = snapshot;
             } catch (error) { clearInterval(timer); controller.error(error); }
           };
@@ -119,7 +136,10 @@ export async function staffCommerce(request: Request, path: string[], owner?: st
       });
       return new Response(stream, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store", "X-Accel-Buffering": "no" } });
     }
-    if (!id && method === "GET") return inbox();
+    if (!id && method === "GET") {
+      if (admin && query.get("attention") === "1") return ordersNeedingAttention().map(order => staffOrderView(order, role));
+      return inbox();
+    }
     if (id) {
       const offer = action === "status" && method === "PATCH" && owner && withCommerce(db => hasOffer(db,id,owner));
       const order = staffOrder(id, offer ? undefined : owner);
@@ -150,8 +170,18 @@ export async function staffCommerce(request: Request, path: string[], owner?: st
                 db.prepare("UPDATE commerce_offers SET declined=1 WHERE reference=? AND owner=?").run(id,owner);
                 if (db.prepare("SELECT 1 FROM commerce_offers WHERE reference=? AND declined=0").get(id)) return null;
               } else {
+                const settings = db.prepare(`SELECT json_extract(data,'$.accepting') AS accepting,
+                  json_extract(data,'$.slotCapacity') AS capacity FROM commerce_records
+                  WHERE scope=? AND collection='restaurant' AND id='settings'`).get(owner);
+                if (settings?.accepting !== 1) {
+                  throw new CommerceError(409, "Your restaurant has paused orders. Resume ordering or decline this offer.");
+                }
+                const soldOut = db.prepare("SELECT id FROM commerce_records WHERE scope=? AND collection='menu-items' AND json_extract(data,'$.available')=0");
+                const unavailable = new Set(soldOut.all(owner).map(row => String(row.id)));
+                if (current.lines.some(line => unavailable.has(line.id))) {
+                  throw new CommerceError(409, "An item is sold out at your restaurant. Decline the offer so another restaurant can accept it.");
+                }
                 if (current.scheduledAt) {
-                  const settings = db.prepare("SELECT json_extract(data,'$.slotCapacity') AS capacity FROM commerce_records WHERE scope=? AND collection='restaurant' AND id='settings'").get(owner);
                   const used = db.prepare("SELECT COUNT(*) AS n FROM commerce_orders WHERE owner=? AND json_extract(data,'$.scheduledAt')=? AND stage IN ('received','accepted','preparing','ready','out_for_delivery','delivered')").get(owner,current.scheduledAt);
                   if (Number(used?.n) >= Number(settings?.capacity ?? 10)) throw new CommerceError(409, "This delivery slot is full. Decline the offer.");
                 }
@@ -177,22 +207,7 @@ export async function staffCommerce(request: Request, path: string[], owner?: st
       if (action === "assignment" && method === "POST") {
         throw new CommerceError(409,"Use the courier dispatch suggestion.");
       }
-      if (action === "location" && method === "PUT") {
-        const { lat, lng } = await jsonBody(request);
-        if (typeof lat !== "number" || typeof lng !== "number" || !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
-          throw new CommerceError(400, "Invalid location.");
-        }
-        if (order.stage !== "out_for_delivery" || !order.courierId) throw new CommerceError(409, "This order is not out for delivery.");
-        const estimatedAt = order.address.point ? await courierEta({ lat, lng }, order.address.point) : null;
-        return withCommerce(db => {
-          const current = findOrder(db, id)!;
-          if (current.stage !== "out_for_delivery" || !current.courierId) throw new CommerceError(409, "This order is not out for delivery.");
-          current.courierLocation = { lat, lng, at: new Date().toISOString() };
-          if (estimatedAt) current.estimatedAt = estimatedAt;
-          saveOrder(db, current);
-          return { ok: true };
-        }, true);
-      }
+
     }
   }
   if (collection === "transactions" && method === "GET" && !id) return staffOrders(owner).map(order => ({
@@ -241,12 +256,25 @@ export async function staffCommerce(request: Request, path: string[], owner?: st
   }
   if (resources.has(collection) && !action) {
     const selected = admin ? query.get("restaurant") || scope : scope;
-    if (method === "GET") return id ? getRecord(selected, collection, id) : records(selected, collection);
+    const sharedItems = collection === "menu-items" ? new Map<string, RecordValue>(menu.map(item => [item.id, {
+      id: item.id, name: orderLineName(item.id, item.key), price: Math.round(item.price * 100),
+      ingredients: item.ingredients, image: item.image, available: true,
+    }])) : null;
+    if (sharedItems && selected !== "admin") {
+      for (const item of records("admin", "menu-items")) sharedItems.set(item.id, item);
+    }
+    if (method === "GET") {
+      if (id) return getRecord(selected, collection, id) ?? sharedItems?.get(id) ?? null;
+      const items = records(selected, collection);
+      if (!sharedItems) return items;
+      for (const item of items) sharedItems.set(item.id, item);
+      return [...sharedItems.values()];
+    }
     if (id && method === "DELETE") return writeRecord(selected, collection, id, null);
     if (["POST", "PUT", "PATCH"].includes(method)) {
       const data = await jsonBody(request);
       const key = id ?? inputText(data.id, 80) ?? crypto.randomUUID();
-      const current = id && method === "PATCH" ? getRecord(selected, collection, id) : null;
+      const current = id && method === "PATCH" ? getRecord(selected, collection, id) ?? sharedItems?.get(id) : null;
       return writeRecord(selected, collection, key || crypto.randomUUID(), collectionValue(collection, { ...current, ...data }));
     }
   }

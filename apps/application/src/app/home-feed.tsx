@@ -2,6 +2,7 @@
 
 import { ActiveOrders } from "./orders/active-banners";
 import { HomeAddresses } from "./home-addresses";
+import { HomeDelivery } from "./home-delivery";
 import { FeedNavigation } from "./feed-navigation";
 import { SearchField } from "@heroui/react";
 import { Icon } from "@repo/icons";
@@ -37,6 +38,7 @@ export function HomeFeed() {
       <Link className="home-search-open" href="/menu?search=true" aria-label={t("search")} transitionTypes={["slide"]} />
     </div>
     <ActiveOrders/>
+    {!offline && <HomeDelivery/>}
     <PromoDeck />
     <section><header><h2>{dish("menuTitle")}</h2><ButtonLink href="/menu">{dish("seeAll")}</ButtonLink></header>
       {available.length > 0 && <div className="home-deals">{available.map(item => <MenuCard hideSave vertical key={item.id} item={item}/>)}</div>}</section>

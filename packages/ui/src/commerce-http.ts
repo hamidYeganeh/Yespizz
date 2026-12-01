@@ -9,7 +9,12 @@ export async function respond(work: () => unknown | Promise<unknown>) {
     return result instanceof Response ? result : Response.json(result, { headers });
   } catch (error) {
     if (error instanceof CommerceError) return Response.json({ error: error.message }, { status: error.status, headers });
-    console.error("Commerce request failed", error instanceof Error ? error.name : "UnknownError");
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    const diagnosticCode = typeof code === "string" && /^[A-Z][A-Z0-9_]{1,39}$/.test(code) ? code : undefined;
+    console.error("Commerce request failed", {
+      type: error instanceof Error ? error.name : "UnknownError",
+      ...(diagnosticCode && { code: diagnosticCode }),
+    });
     return Response.json({ error: "This request could not be completed." }, { status: 500, headers });
   }
 }

@@ -32,3 +32,9 @@
 .courier-notes p {margin:.35rem 0 0}
 .courier-shell .courier-stop span {min-width:0;overflow-wrap:anywhere}
 .courier-shell .courier-stop b {flex:none}
+.courier-shell header {flex-wrap:wrap;gap:.5rem}
+.courier-shell header select {font:inherit;color:inherit;background:var(--surface-secondary);border:1px solid var(--separator);border-radius:.75rem;padding:.5rem;min-height:2.75rem}
+.courier-shell nav, .courier-shell footer {flex-wrap:wrap}
+.courier-shell nav a, .courier-shell footer button {flex-basis:max-content}
+.courier-connection {padding:1rem;border:1px solid var(--separator);border-radius:var(--radius)}
+.courier-connection p {margin:0 0 .5rem}

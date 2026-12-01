@@ -6,7 +6,7 @@ import { dirname, resolve } from "node:path";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 const instances = new Map();
-export const adminEmail = "hamidyeganeh82@gmail.com";
+export const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase() || "hamidyeganeh82@gmail.com";
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 const secretCode = () => randomBytes(18).toString("base64url");
 

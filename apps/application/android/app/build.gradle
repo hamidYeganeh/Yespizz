@@ -1,5 +1,11 @@
 apply plugin: 'com.android.application'
 
+def releaseVersionCode = System.getenv('YESPIZZ_ANDROID_VERSION_CODE') ?: '1'
+def releaseVersionName = System.getenv('YESPIZZ_ANDROID_VERSION_NAME') ?: '1.0'
+if (!releaseVersionCode.isInteger() || releaseVersionCode.toInteger() < 1 || releaseVersionCode.toInteger() > 2100000000) {
+    throw new GradleException('YESPIZZ_ANDROID_VERSION_CODE must be an integer between 1 and 2100000000.')
+}
+
 android {
     namespace = "com.yespiz.application"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +13,8 @@ android {
         applicationId "com.yespiz.application"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode releaseVersionCode.toInteger()
+        versionName releaseVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

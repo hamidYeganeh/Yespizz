@@ -14,7 +14,8 @@ import { Icon } from "@repo/icons";
 import { ButtonLink } from "../../components/button-link";
 import { BackLink } from "../../components/back-link";
 import { useRouter } from "next/navigation";
-import { readBasket } from "../../payment/cart";
+import { maxBasketLines, maxLineQuantity } from "../../../lib/basket-limits";
+import { countBasketLines, readBasket, readConfiguredBasket } from "../../payment/cart";
 import { BottomNavigation } from "@animate-ui/react/primitives/bottom-navigation";
 import { Button as PressButton } from "@animate-ui/react/primitives/buttons/button";
 import {
@@ -25,11 +26,11 @@ import {
   useShouldReduceMotion,
 } from "@animate-ui/react/utils/motion";
 import { AnimatePresence, motion } from "motion/react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { menu, type MenuItem } from "./catalog";
 
 import { ProgressiveBlur } from "./progressive-blur";
-import { useLiveCatalog } from "../live-catalog";
+import { useLiveCatalog, useLiveCatalogState } from "../live-catalog";
 
 export function DishCarousel({label, children}: {label:string; children:ReactNode}) {
   return <Swiper className="dish-carousel" aria-label={label} modules={[A11y,Keyboard]} keyboard={{enabled:true}} slidesPerView="auto" spaceBetween={12} watchOverflow>
@@ -72,7 +73,12 @@ export function OrderControls({
   const backLabel = useTranslations("Application.profile")("back");
   const [saved, toggleSaved] = useSavedDish(item.id);
   const [quantity, setQuantity] = useState(0);
-  const liveItem = useLiveCatalog()?.find(entry => entry.id === item.id);
+  const [basketLimit, setBasketLimit] = useState<"quantity" | "lines" | null>(null);
+  const german = useLocale().startsWith("de");
+  const offline = process.env.NEXT_PUBLIC_YESPIZ_OFFLINE === "1";
+  const { items, failed, retry } = useLiveCatalogState(true);
+  const liveItem = items?.find(entry => entry.id === item.id);
+  const canBuy = offline || (!failed && liveItem?.available === true);
   const price = liveItem ? liveItem.price / 100 : item.price;
   const router = useRouter();
   const navigating = useRef(false);
@@ -81,9 +87,18 @@ export function OrderControls({
   const reduce = useShouldReduceMotion();
   const swap = useTempoTransition(transition.swap);
   function openBasket() {
-    if (navigating.current) return;
+    if (navigating.current || !canBuy) return;
     const next = readBasket();
-    next[item.id] = (next[item.id] || 0) + quantity;
+    const previous = next[item.id] || 0;
+    next[item.id] = previous + quantity;
+    if (!offline && previous === 0 && countBasketLines(next, readConfiguredBasket()) > maxBasketLines) {
+      setBasketLimit("lines");
+      return;
+    }
+    if (!offline && next[item.id] > maxLineQuantity) {
+      setBasketLimit("quantity");
+      return;
+    }
     localStorage.setItem("yespiz-basket", JSON.stringify(next));
     navigating.current = true;
     router.push("/payment");
@@ -99,6 +114,15 @@ export function OrderControls({
       </nav>
       {children}
       <ReducedMotionConfig>
+        {!offline && !canBuy && <div className="checkout-card">
+          {failed ? <>
+            <p role="alert">{german ? "Verfügbarkeit konnte nicht geprüft werden." : "Could not check availability."}</p>
+            <button type="button" onClick={retry}>{german ? "Erneut versuchen" : "Try again"}</button>
+          </> : <p role="status">{items === null ?
+            (german ? "Verfügbarkeit wird geprüft …" : "Checking availability…") :
+            (german ? "Derzeit nicht verfügbar" : "Currently unavailable")}</p>}
+        </div>}
+        {basketLimit && <p className="checkout-card" role="alert">{basketLimit === "lines" ? (german ? "Der Warenkorb ist voll." : "Your basket is full.") : german ? `Maximal ${maxLineQuantity} Stück pro Position.` : `Up to ${maxLineQuantity} items per line.`}</p>}
         <BottomNavigation layoutRoot className="order-anchor" aria-label={t("buy")}>
           <ProgressiveBlur direction="bottom" />
           <motion.div initial={false}
@@ -114,7 +138,7 @@ export function OrderControls({
                     <small>{t("total")}</small>
                     <strong>€<SlidingNumber number={quantity * price} initiallyStable /></strong>
                   </div>
-                  <RollingCounter start={quantity} value={quantity} lessLabel={t("decrease")} moreLabel={t("increase")}
+                  <RollingCounter max={offline ? undefined : maxLineQuantity} start={quantity} value={quantity} lessLabel={t("decrease")} moreLabel={t("increase")}
                     label={t("quantity")} onChange={next => {
                       if (!next) buy.current?.focus();
                       setQuantity(next);
@@ -123,7 +147,7 @@ export function OrderControls({
                 </motion.div>
               )}
             </AnimatePresence>
-            <PressButton style={{ borderRadius: 26 }} ref={buy} aria-expanded={quantity > 0} disabled={liveItem?.available === false} className="buy"
+            <PressButton style={{ borderRadius: 26 }} ref={buy} aria-expanded={quantity > 0} disabled={!canBuy} className="buy"
               onClick={() => quantity ? openBasket() : setQuantity(1)}>
               <Icon name={quantity ? "shopping-bag" : "plus"} />
               {t("buy")}

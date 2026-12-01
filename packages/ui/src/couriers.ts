@@ -3,6 +3,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { withCommerce, findOrder, saveOrder, transition, CommerceError, type Order } from "./commerce-store";
 import { settleDelivery } from "./commerce-payment";
 import { sendOrderPush } from "./commerce-push";
+import { courierEta } from "./commerce-routing";
 
 const hash=(value:string)=>createHash("sha256").update(value).digest("hex");
 export function shiftCode(owner:string,id:string) {
@@ -47,7 +48,8 @@ export function plan(owner:string,courier:string,confirm?:string[]) {
         const separation=(o:Order)=>Math.max(...group.map(b=>distance(o,b)));
         candidates.sort((a,b)=>separation(a)-separation(b));
         // Haversine's squared half-chord for a three-kilometre maximum separation.
-        if(separation(candidates[0]) > Math.sin(3/(2*6371))**2) break;
+        const closest = candidates[0];
+        if (!closest || separation(closest) > Math.sin(3/(2*6371))**2) break;
       }
       batch.push(candidates.shift()!);
     }
@@ -61,17 +63,51 @@ export function plan(owner:string,courier:string,confirm?:string[]) {
 export function jobs(owner:string,courier:string) {
   return withCommerce(db=>db.prepare("SELECT reference FROM commerce_orders WHERE owner=? AND courierId=? AND stage IN ('ready','out_for_delivery') ORDER BY date").all(owner,courier).map(row=>{
     const o=findOrder(db,String(row.reference))!;
-    return {reference:o.reference,address:o.address,stage:o.stage,phone:o.phone};
+    return {reference:o.reference,address:o.address,stage:o.stage,phone:o.phone,total:o.total,currency:o.currency,locationUpdatedAt:o.courierLocation?.at,routingAvailable:o.courierLocation?.routingAvailable};
   }));
 }
-export async function handoff(owner:string,courier:string,id:string,deliver:boolean) {
-  const order=withCommerce(db=>findOrder(db,id));
-  if(!order || order.owner!==owner || order.courierId!==courier || order.stage!==(deliver?"out_for_delivery":"ready")) throw new CommerceError(409,"Order unavailable.");
-  if(deliver) await settleDelivery(order);
-  const updated=withCommerce(db=>{
-    const o=findOrder(db,id)!;
-    if(o.courierId!==courier || o.owner!==owner || o.stage!==order.stage) throw new CommerceError(409,"Refresh the order.");
-    transition(o,deliver?"delivered":"out_for_delivery"); saveOrder(db,o); return o;
-  },true);
-  await sendOrderPush(updated,updated.stage);
+export async function updateCourierLocation(token: string, reference: string, lat: unknown, lng: unknown) {
+  if (typeof lat !== "number" || typeof lng !== "number" ||
+      !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    throw new CommerceError(400, "Invalid location.");
+  }
+  const at = new Date().toISOString();
+  const { owner, courier } = session(token);
+  const order = withCommerce(db => findOrder(db, reference));
+  if (!order || order.owner !== owner || order.courierId !== courier || order.stage !== "out_for_delivery") {
+    throw new CommerceError(409, "Order unavailable.");
+  }
+  const point = { lat, lng };
+  const estimatedAt = order.address.point ? await courierEta(point, order.address.point) : null;
+  withCommerce(db => {
+    const active = db.prepare("SELECT 1 FROM courier_sessions WHERE owner=? AND courier=? AND token=? AND until>?")
+      .get(owner, courier, hash(token), Date.now());
+    const current = findOrder(db, reference);
+    if (!active || !current || current.owner !== owner || current.courierId !== courier || current.stage !== "out_for_delivery") {
+      throw new CommerceError(409, "Order unavailable.");
+    }
+    if (current.courierLocation && current.courierLocation.at >= at) return;
+    current.courierLocation = { ...point, at, routingAvailable: estimatedAt !== null };
+    if (estimatedAt) current.estimatedAt = estimatedAt;
+    saveOrder(db, current);
+  }, true);
+}
+export async function handoff(owner: string, courier: string, id: string, deliver: boolean) {
+  const target = deliver ? "delivered" : "out_for_delivery";
+  const expected = deliver ? "out_for_delivery" : "ready";
+  const order = withCommerce(db => findOrder(db, id));
+  if (!order || order.owner !== owner || order.courierId !== courier) throw new CommerceError(409, "Order unavailable.");
+  if (order.stage === target) return;
+  if (order.stage !== expected) throw new CommerceError(409, "Order unavailable.");
+  if (deliver) await settleDelivery(order);
+  const updated = withCommerce(db => {
+    const current = findOrder(db, id);
+    if (!current || current.courierId !== courier || current.owner !== owner) throw new CommerceError(409, "Refresh the order.");
+    if (current.stage === target) return;
+    if (current.stage !== expected) throw new CommerceError(409, "Refresh the order.");
+    transition(current, target);
+    saveOrder(db, current);
+    return current;
+  }, true);
+  if (updated) await sendOrderPush(updated, updated.stage);
 }

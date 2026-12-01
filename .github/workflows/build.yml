@@ -1,0 +1,169 @@
+name: Build and test
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      customer_origin:
+        description: Customer staging HTTPS origin
+        required: true
+        type: string
+      courier_origin:
+        description: Courier staging HTTPS origin
+        required: true
+        type: string
+      signed_customer_bundle:
+        description: Build a signed customer AAB with configured upload secrets
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+          cache: npm
+      - run: npm install --global npm@12.2.1
+      - name: Build the staging release
+        run: |
+          sh deploy/prepare-release.sh
+          test "$(cat .release-id)" = "$GITHUB_SHA"
+      - run: npm run check-types -w @repo/ui
+      - run: node --test packages/staff/store.test.mjs apps/application/src/lib/auth.test.mjs
+      - run: npm run test -w api
+      - run: npm run test:e2e -w api
+      - run: node --experimental-transform-types scripts/verify-order-offers.mjs
+      - name: Verify the staging launch script
+        run: |
+          sh -n deploy/start-service.sh
+          sh -n deploy/prepare-release.sh
+          scratch="$(mktemp -d)"
+          cd "$scratch"
+          launcher="$GITHUB_WORKSPACE/deploy/start-service.sh"
+          status=0
+          sh "$launcher" api || status=$?
+          test "$status" -eq 78
+          printf '%s\n' invalid > .release-id
+          status=0
+          sh "$launcher" api || status=$?
+          test "$status" -eq 78
+          git -C "$GITHUB_WORKSPACE" rev-parse HEAD > .release-id
+          status=0
+          sh "$launcher" invalid-service || status=$?
+          test "$status" -eq 64
+          status=0
+          sh "$launcher" api || status=$?
+          test "$status" -eq 78
+          mkdir -p apps/api/dist
+          printf '%s\n' fixture > apps/api/dist/main.js
+          for app in application admin business courier; do
+            mkdir -p "apps/$app/.next"
+            printf '%s\n' fixture > "apps/$app/.next/BUILD_ID"
+          done
+          cat > npm <<'EOF'
+          #!/bin/sh
+          printf '%s\n' "$YESPIZZ_RUNNING_RELEASE"
+          test "$1" = run && test "$3" = -w && test "$4" = "$EXPECTED_APP"
+          EOF
+          chmod +x npm
+          export PATH="$scratch:$PATH"
+          for app in api application admin business courier; do
+            output="$(EXPECTED_APP="$app" sh "$launcher" "$app")"
+            test "$output" = "$(cat .release-id)"
+          done
+      - run: node scripts/demo.mjs --verify --verify-built
+        timeout-minutes: 8
+
+  ios-build:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+          cache: npm
+      - run: npm install --global npm@12.2.1
+      - run: npm ci
+      - run: npm run ios:sync:connected -w application
+        env:
+          CAPACITOR_SERVER_URL: https://build-test.example.invalid
+      - run: xcodebuild -project apps/application/ios/App/App.xcodeproj -scheme App -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+      - name: Compile connected iOS Release for devices
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CAPACITOR_SERVER_URL: ${{ inputs.customer_origin }}
+        run: |
+          set -euo pipefail
+          npm run ios:sync:connected -w application
+          derived_data="$RUNNER_TEMP/yespizz-ios"
+          xcodebuild -project apps/application/ios/App/App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$derived_data" CODE_SIGNING_ALLOWED=NO build
+          node scripts/check-native-package.mjs < "$derived_data/Build/Products/Release-iphoneos/App.app/capacitor.config.json"
+
+  android-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      matrix:
+        include:
+          - app: application
+            origin_input: customer_origin
+          - app: courier
+            origin_input: courier_origin
+    env:
+      CAPACITOR_SERVER_URL: ${{ github.event_name != 'workflow_dispatch' && 'https://build-test.example.invalid' || inputs[matrix.origin_input] }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm install --global npm@12.2.1
+      - run: npm ci
+      - run: sdkmanager 'platforms;android-36'
+      - run: node scripts/native-origin.mjs
+      - run: npx --no-install cap sync android
+        working-directory: apps/${{ matrix.app }}
+      - run: bash gradlew assembleDebug
+        working-directory: apps/${{ matrix.app }}/android
+      - name: Verify the origin embedded in the APK
+        working-directory: apps/${{ matrix.app }}/android
+        run: unzip -p app/build/outputs/apk/debug/app-debug.apk assets/capacitor.config.json | node ../../../scripts/check-native-package.mjs
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: pilot-${{ matrix.app }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: apps/${{ matrix.app }}/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - name: Build signed customer bundle
+        if: github.event_name == 'workflow_dispatch' && inputs.signed_customer_bundle && matrix.app == 'application'
+        working-directory: apps/application/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${ANDROID_KEYSTORE_BASE64:?Configure ANDROID_KEYSTORE_BASE64}"
+          export ANDROID_KEYSTORE_PATH="$(mktemp "$RUNNER_TEMP/yespizz-upload.XXXXXX")"
+          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+          unset ANDROID_KEYSTORE_BASE64
+          bash gradlew --no-daemon bundleRelease
+          unzip -p app/build/outputs/bundle/release/app-release.aab base/assets/capacitor.config.json | node ../../../scripts/check-native-package.mjs
+          jarsigner -J-Duser.language=en -verify app/build/outputs/bundle/release/app-release.aab | grep -Fx 'jar verified.'
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.signed_customer_bundle && matrix.app == 'application'
+        with:
+          name: signed-customer-aab-${{ github.run_id }}-${{ github.run_attempt }}
+          path: apps/application/android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error

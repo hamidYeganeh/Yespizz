@@ -10,9 +10,9 @@ import { useTranslations } from "next-intl";
 import { startTransition, useEffect, useState } from "react";
 import { menu } from "./[id]/catalog";
 import { defaults, groups, offers, toggle, type Group } from "./menu-filters";
-import { useLiveCatalog } from "./live-catalog";
+import { useLiveCatalogState } from "./live-catalog";
 import Link from "next/link";
-import { useFormatter } from "next-intl";
+import { useFormatter, useLocale } from "next-intl";
 
 type Screen = "list" | "search" | "results" | "filters";
 const recentKeys = ["italian", "burger", "salad", "vegetarian", "dessert", "pancakes"] as const;
@@ -22,13 +22,16 @@ export function MenuBrowser({ openSearch, recommended, initialQuery, promo, cate
   const t = useTranslations("Application.browse");
   const dish = useTranslations("Application.menu");
   const format = useFormatter();
-  const live = useLiveCatalog();
+  const german = useLocale().startsWith("de");
+  const soldOut = german ? "Derzeit nicht verfügbar" : "Currently unavailable";
+  const { items: live, failed, retry } = useLiveCatalogState(true);
   const offline = process.env.NEXT_PUBLIC_YESPIZ_OFFLINE === "1";
   const [screen, setScreen] = useState<Screen>(initialQuery ? "results" : openSearch ? "search" : "list");
   const [query, setQuery] = useState(initialQuery);
   const [typed, setTyped] = useState(initialQuery);
   const [recent, setRecent] = useState<string[]>(offline ? recentKeys.map(key => t(key)) : []);
   const loading = screen === "search" && typed.trim() !== query;
+  const loadingMenu = !offline && live === null && !failed;
   useEffect(() => {
     if (!loading) return;
     const timer = setTimeout(() => setQuery(typed.trim()), 320);
@@ -74,12 +77,13 @@ export function MenuBrowser({ openSearch, recommended, initialQuery, promo, cate
     return 0;
   }) : [];
   const liveItems = (live ?? []).filter(item => {
-    if (!item.available || !filters.cuisines.every(value => item.category === value)) return false;
+    if (!filters.cuisines.every(value => item.category === value)) return false;
     const presentation = menu.find(entry => entry.id === item.id);
     const names = [item.name, item.category, presentation && dish(presentation.key)];
     return !query || names.some(name => name?.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
-  }).sort((first, second) => filters.sort === "popularity" ? second.ratingCount - first.ratingCount :
-    filters.sort === "rating" || recommended ? second.rating - first.rating : 0);
+  }).sort((first, second) => Number(second.available) - Number(first.available) ||
+    (filters.sort === "popularity" ? second.ratingCount - first.ratingCount :
+      filters.sort === "rating" || recommended ? second.rating - first.rating : 0));
 
   return <PageTransition effect="slide" pageKey={screen}>
     <main className="browse">
@@ -133,15 +137,19 @@ export function MenuBrowser({ openSearch, recommended, initialQuery, promo, cate
             ...(filters.promo ? [{label:t("promo"), remove:() => setFilters(current => ({...current, promo:false}))}] : []),
           ].map(({label,remove}) => <Button key={label} size="sm" variant="secondary" aria-label={t("removeFilter",{filter:label})} onPress={remove}>{label}<Icon name="close-x" /></Button>)}
         </div>
-        <div className="browse-list" aria-busy={loading}>{loading ? [0,1,2].map(i => <Skeleton key={i} className="h-28 rounded-3xl" />) : <>
+        {failed && <div>
+          <p role="alert">{german ? "Die Speisekarte konnte nicht aktualisiert werden." : "Could not refresh the menu."}</p>
+          <Button variant="secondary" onPress={retry}>{german ? "Erneut versuchen" : "Try again"}</Button>
+        </div>}
+        <div className="browse-list" aria-busy={loading || loadingMenu}>{loading || loadingMenu ? [0,1,2].map(i => <Skeleton key={i} className="h-28 rounded-3xl" />) : <>
           {entries.map(item => <MenuCard key={item.id} item={item} />)}
           {liveItems.map(item => {
             const presentation = menu.find(entry => entry.id === item.id);
-            return presentation ? <MenuCard key={item.id} item={{ ...presentation, price: item.price / 100 }} /> :
-              <Card key={item.id}><Card.Content><Link href={`/menu/${encodeURIComponent(item.id)}`}><strong>{item.name ?? item.id}</strong> · {format.number(item.price / 100, { style: "currency", currency: "EUR" })}</Link></Card.Content></Card>;
+            return presentation ? <MenuCard key={item.id} item={{ ...presentation, price: item.price / 100 }} availability={item.available ? undefined : soldOut} /> :
+              <Card key={item.id}><Card.Content><Link href={`/menu/${encodeURIComponent(item.id)}`}><strong>{item.name ?? item.id}</strong> · {format.number(item.price / 100, { style: "currency", currency: "EUR" })}{!item.available && ` · ${soldOut}`}</Link></Card.Content></Card>;
           })}
         </>}
-          {!loading && (offline || live !== null) && !entries.length && !liveItems.length && <div className="list-empty" role="status"><img src="/empty/search.webp" alt="" />{t("noResults")}</div>}
+          {!loading && !failed && (offline || live !== null) && !entries.length && !liveItems.length && <div className="list-empty" role="status"><img src="/empty/search.webp" alt="" />{t("noResults")}</div>}
         </div>
       </>}
     </main>

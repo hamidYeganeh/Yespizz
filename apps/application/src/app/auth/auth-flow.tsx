@@ -7,6 +7,7 @@ import { Effects } from "@animate-ui/react/primitives/effects/effect";
 import { Eye, EyeOff, ChevronLeft, Check, Mail, MessageSquareMore, Smartphone, LockKeyhole, X } from "lucide-react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
+import { useLocale } from "next-intl";
 import { addTransitionType, startTransition, useEffect, useState } from "react";
 import { PageTransition } from "../components/page-transition";
 import { authClient } from "@/lib/auth-client";
@@ -76,6 +77,7 @@ function PasswordStep({ finish, busy, children, ready = true }: { children?: Rea
 
 export default function AuthFlow({ oauthFailed = false, initialStep = "welcome" }: { oauthFailed?: boolean; initialStep?: Step }) {
   const router = useRouter();
+  const german = useLocale().startsWith("de");
   const [step, setStep] = useState<Step>(oauthFailed ? "methods" : initialStep);
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -128,13 +130,13 @@ export default function AuthFlow({ oauthFailed = false, initialStep = "welcome" 
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
   const phoneValid = /^\+[1-9]\d{6,14}$/.test(phone.replace(/[\s()-]/g, ""));
   const stepContent = {
-    email: { icon: Mail, title: "Continue with Email", detail: "Sign in or sign up with your email." },
-    signin: { icon: LockKeyhole, title: "Sign in", detail: "Enter your email address and password." },
-    verify: { icon: MessageSquareMore, title: "Enter Verification Code", detail: "We sent a verification code to your email" },
-    phone: { icon: Smartphone, title: "Add Your Phone", detail: "Add a contact number to your Yespiz account." },
-    forgot: { icon: Mail, title: "Forgot Password", detail: "Enter your account email to request a reset code." },
-    reset: { icon: LockKeyhole, title: "Set a New Password", detail: "Choose a new password for your account." },
-    password: { icon: LockKeyhole, title: "Set Your Password", detail: "Choose a password for your account." },
+    email: { icon: Mail, title: german ? "Mit E-Mail fortfahren" : "Continue with email", detail: german ? "Melde dich mit deiner E-Mail-Adresse an oder registriere dich." : "Sign in or sign up with your email." },
+    signin: { icon: LockKeyhole, title: german ? "Anmelden" : "Sign in", detail: german ? "Gib deine E-Mail-Adresse und dein Passwort ein." : "Enter your email address and password." },
+    verify: { icon: MessageSquareMore, title: german ? "Bestätigungscode eingeben" : "Enter verification code", detail: german ? "Wir haben dir einen Code per E-Mail geschickt." : "We sent a verification code to your email." },
+    phone: { icon: Smartphone, title: german ? "Telefonnummer hinzufügen" : "Add your phone", detail: german ? "Hinterlege eine Telefonnummer für dein Yespizz-Konto." : "Add a contact number to your Yespizz account." },
+    forgot: { icon: Mail, title: german ? "Passwort vergessen" : "Forgot password", detail: german ? "Gib deine E-Mail-Adresse ein, um einen Code anzufordern." : "Enter your account email to request a reset code." },
+    reset: { icon: LockKeyhole, title: german ? "Neues Passwort festlegen" : "Set a new password", detail: german ? "Wähle ein neues Passwort für dein Konto." : "Choose a new password for your account." },
+    password: { icon: LockKeyhole, title: german ? "Passwort festlegen" : "Set your password", detail: german ? "Wähle ein Passwort für dein Konto." : "Choose a password for your account." },
   };
   const content = step === "welcome" || step === "methods" ? null : stepContent[step];
   return <main className="auth-shell">
@@ -160,16 +162,16 @@ export default function AuthFlow({ oauthFailed = false, initialStep = "welcome" 
           <Image className="auth-portrait" src="/auth/pizza-portrait.webp" width={500} height={664} sizes="(max-width: 544px) 66vw, 360px" alt="" loading="eager" />
         </div>
         <div className="auth-options">
-          <h1>Let’s you in</h1>
+          <h1>{german ? "Bei Yespizz anmelden" : "Sign in to Yespizz"}</h1>
           {(["Apple", "Google"] as const).map(name => <Button key={name} className="auth-provider" variant="secondary" isDisabled={busy} onPress={() => request(async () => {
               const result = await authClient.signIn.social({ provider: name === "Apple" ? "apple" : "google", callbackURL: signInReturn() || "/", errorCallbackURL: withSignInReturn("/auth?error=oauth", signInReturn()) });
               if (result.error) throw new Error(result.error.message || name + " sign-in could not start. Please try again later.");
             })}>
-            <Image src={`/profile/${name.toLowerCase()}.png`} width={24} height={24} alt="" />Continue with {name}
+            <Image src={`/profile/${name.toLowerCase()}.png`} width={24} height={24} alt="" />{german ? `Mit ${name} fortfahren` : `Continue with ${name}`}
           </Button>)}
           
-          <div className="auth-divider">or</div>
-          <Button className="auth-primary" onPress={() => move("email")}>Continue with Email</Button>
+          <div className="auth-divider">{german ? "oder" : "or"}</div>
+          <Button className="auth-primary" onPress={() => move("email")}>{german ? "Mit E-Mail fortfahren" : "Continue with email"}</Button>
         </div>
       </section>}
       {content && <section className="auth-screen auth-register" data-step={step}>
@@ -224,28 +226,28 @@ export default function AuthFlow({ oauthFailed = false, initialStep = "welcome" 
           });
         }}>
           {(step === "email" || step === "signin" || step === "forgot") && <>
-            <TextField type="email" aria-label="Email address" isReadOnly={busy} isRequired value={email} onChange={setEmail}>
-              <Input autoFocus autoComplete="email" placeholder="Email Address" />
+            <TextField type="email" aria-label={german ? "E-Mail-Adresse" : "Email address"} isReadOnly={busy} isRequired value={email} onChange={setEmail}>
+              <Input autoFocus autoComplete="email" placeholder={german ? "E-Mail-Adresse" : "Email address"} />
             </TextField>
             {step === "signin" && <TextField aria-label="Password" isRequired value={loginPassword} onChange={setLoginPassword}>
               <PasswordInput label="Password" current />
             </TextField>}
-            {step === "signin" && <Button variant="ghost" onPress={() => move("forgot")}>Forgot password?</Button>}
+            {step === "signin" && <Button variant="ghost" onPress={() => move("forgot")}>{german ? "Passwort vergessen?" : "Forgot password?"}</Button>}
             {step !== "forgot" && <><div className="auth-method-separator"><Separator aria-hidden="true" /><span>or</span><Separator aria-hidden="true" /></div>
             <Button className="auth-alternative" variant="ghost" isDisabled={busy} onPress={() => { setLoginPassword(""); move(step === "email" ? "signin" : "email"); }}>
-              {step === "email" ? "Sign in with a password" : "Use an email code"}
+              {step === "email" ? (german ? "Mit Passwort anmelden" : "Sign in with a password") : (german ? "E-Mail-Code verwenden" : "Use an email code")}
             </Button></>}
           </>}
           {step === "verify" && <>
-            <OneTimeCode code={code} onChange={setCode} phase={phase} disabled={busy} onComplete={form => form.requestSubmit()} />
-            <Button variant="ghost" className="auth-alternative" isDisabled={busy} onPress={issueCode}>Resend code</Button>
+            <OneTimeCode code={code} onChange={setCode} phase={phase} disabled={busy} german={german} onComplete={form => form.requestSubmit()} />
+            <Button variant="ghost" className="auth-alternative" isDisabled={busy} onPress={issueCode}>{german ? "Code erneut senden" : "Resend code"}</Button>
           </>}
-          {step === "phone" && <TextField aria-label="Phone number including country code" type="tel" isRequired value={phone} onChange={setPhone}>
-            <Input autoFocus autoComplete="tel" placeholder="+65 8123 4567" />
+          {step === "phone" && <TextField aria-label={german ? "Telefonnummer mit Ländervorwahl" : "Phone number including country code"} type="tel" isRequired value={phone} onChange={setPhone}>
+            <Input autoFocus autoComplete="tel" placeholder="+43 660 1234567" />
           </TextField>}
           
           <footer><Button className="auth-primary" type="submit" isPending={busy} isDisabled={step === "verify" ? code.length !== 5 : step === "phone" ? !phoneValid : !emailValid || (step === "signin" && !loginPassword)}>
-            {step === "signin" ? "Sign in" : "Next"}
+            {step === "signin" ? (german ? "Anmelden" : "Sign in") : (german ? "Weiter" : "Next")}
           </Button></footer>
         </form>}
       </section>}
