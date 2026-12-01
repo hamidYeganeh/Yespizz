@@ -11,6 +11,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { Button, Card, Input } from "@heroui/react";
 import { useFormatter, useLocale } from "next-intl";
 import { signInHref } from "@/lib/sign-in-return";
+import { orderStatusLabel } from "@/lib/order-status";
 import { commerceApi, CommerceRequestError } from "@/lib/commerce-client";
 import { configuredBasketKey } from "../payment/cart";
 import { OpenPaymentApp } from "../payment/open-payment-app";
@@ -22,15 +23,6 @@ export type OnlineOrderData = {
   etaMinutes: number; scheduledAt?: string; estimatedAt?: string;
   events: { stage: string; at: string; reason?: string }[];
   courierLocation?: { lat: number; lng: number; at: string; routingAvailable?: boolean };
-};
-
-const labels: Record<string, [string, string]> = {
-  pending_payment: ["Awaiting payment", "Zahlung ausständig"], received: ["Order received", "Bestellung eingegangen"],
-  accepted: ["Accepted", "Angenommen"], preparing: ["Preparing", "In Vorbereitung"], ready: ["Ready", "Bereit"],
-  out_for_delivery: ["Out for delivery", "Unterwegs"], delivered: ["Delivered", "Zugestellt"], rejected: ["Declined", "Abgelehnt"],
-  cancelled: ["Cancelled", "Storniert"], paid: ["Paid", "Bezahlt"], failed: ["Payment failed", "Zahlung fehlgeschlagen"],
-  pending: ["Payment pending", "Zahlung ausständig"], refund_pending: ["Refund pending", "Rückerstattung ausständig"],
-  refunded: ["Refunded", "Rückerstattet"], refund_failed: ["Refund requires attention", "Rückerstattung muss geprüft werden"],
 };
 
 const nextSteps: Record<string, [string, string]> = {
@@ -65,7 +57,7 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
   const [copyStatus, setCopyStatus] = useState("");
   const german = useLocale().startsWith("de");
   const fmt = useFormatter();
-  const name = (value: string) => labels[value]?.[german ? 1 : 0] ?? value;
+  const name = (value: string) => orderStatusLabel(value, german);
   const trackingRevision = useRef(0);
   const [refresh, setRefresh] = useState(0);
   const connectionUnavailable = error === "connection";

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useFormatter, useLocale } from "next-intl";
 import { Button } from "@heroui/react";
 import { commerceApi } from "@/lib/commerce-client";
+import { orderStatusLabel } from "@/lib/order-status";
 import { Capacitor } from "@capacitor/core";
 import { confirmNativePushRegistration, disconnectNativePush, enableNativePush, hasNativePushRegistration } from "@/lib/native-push";
 
@@ -68,7 +69,7 @@ export function LiveNotices() {
     : (german ? "Push-Mitteilungen aktivieren" : "Enable push notifications")}</Button>}
     <p role="status">{loadError || message || (items && !items.length ? german ? "Keine Benachrichtigungen" : "No notifications" : "")}</p>
     <ul className="notice-list">{items?.map(item => <li className="py-4" key={item.id}>
-      <Link href={`/orders/${encodeURIComponent(item.reference)}`}><strong>{item.stage.replaceAll("_", " ")}</strong><small>{item.reference}</small></Link>
+      <Link href={`/orders/${encodeURIComponent(item.reference)}`}><strong>{orderStatusLabel(item.stage, german)}</strong><small>{item.reference}</small></Link>
       <p>{fmt.dateTime(new Date(item.at), { timeZone: "Europe/Vienna", dateStyle: "short", timeStyle: "short" })}</p>
       {!item.read && <Button size="sm" variant="secondary" onPress={() => void commerceApi(`me/notifications/${encodeURIComponent(item.id)}`, "PATCH", {})
         .then(() => setItems(previous => previous?.map(row => row.id === item.id ? { ...row, read: true } : row) ?? null))

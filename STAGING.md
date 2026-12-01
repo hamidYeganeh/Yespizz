@@ -40,6 +40,11 @@ Before provider credentials are installed, run the smoke command with `--setup` 
 
 For an assigned, paid pilot order, add `--order` to the smoke command. Supply `PILOT_ORDER_REFERENCE`, `PILOT_ORDER_TOTAL_CENTS`, `PILOT_ORDER_STAGE` and the active test rider's `PILOT_COURIER_SHIFT_TOKEN` as runner secrets. Use `ready` or `out_for_delivery` to compare the order across all four interfaces. Re-run at `delivered` to check the three interfaces that retain completed orders. Use the Stripe Test amount in cents and keep the rider session token out of shared reports.
 
+Before dispatch, run the same check with `--unassigned` and `PILOT_ORDER_STAGE=ready`. The smoke test checks that admin and restaurant report no assigned courier and uses no shift token for that checkpoint.
+
+After cancelling or declining payment in Checkout, use `--unpaid` with `PILOT_ORDER_STAGE=pending_payment` and the observed `PILOT_ORDER_PAYMENT_STATUS=pending` or `failed`. Supply the same reference and expected total. This checkpoint checks that the order remains visible to customer and admin, that no paid receipt was sent and that the restaurant queue excludes it.
+Add `--stripe-payment` to the unpaid checkpoint to confirm that the Checkout Session is unpaid in Stripe Test and matches the expected order, total and return URLs.
+
 For the customization exercise, place two configurations of the same product and add `--configured-order`. The check verifies both lines remain distinct and that the customer, admin and restaurant APIs agree with the receipt on quantities, prices, selected options and recorded base allergens.
 
 Add `--webhook` and supply `STRIPE_WEBHOOK_SECRET` to check that the public proxy preserves the POST body and Stripe signature header. It sends a probe with an event type that cannot update orders. Verify actual sender delivery and checkout events separately in Stripe Test.

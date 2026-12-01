@@ -93,6 +93,9 @@ const attempts = await Promise.all([
 assert.ok(attempts.every(order => order.reference === reference && order.total === quote.total));
 assert.equal((await customer(application + "/orders")).filter(order => order.reference === reference).length, 1);
 assert.equal((await customer(application + orderPath + "/payment-status", "POST", {})).paymentStatus, "pending");
+await login(admin, "/api/v1/admin", config.adminEmail);
+assert.equal((await admin("/api/v1/admin" + orderPath)).receipt, null);
+assert.ok(!(await restaurant(business + "/orders")).some(order => order.reference === reference));
 await customer(application + orderPath + "/payment", "POST", {});
 const paid = await customer(application + orderPath + "/tracking");
 assert.equal(paid.paymentStatus, "paid");
@@ -135,6 +138,10 @@ try {
 
 await restaurant(business + orderPath + "/status", "PATCH", { stage: "accepted", etaMinutes: 42 });
 await restaurant(business + orderPath + "/status", "PATCH", { stage: "ready" });
+for (const order of [await restaurant(business + orderPath), await admin("/api/v1/admin" + orderPath)]) {
+  assert.equal(order.stage, "ready");
+  assert.equal(order.courierId, null);
+}
 const rider = { courier: "demo-rider" };
 const { code } = await restaurant(business + "/courier-dispatch/code", "POST", rider);
 await courier("/api/courier", "POST", { action: "login", code });
@@ -159,7 +166,6 @@ await courier("/api/courier", "POST", locationUpdate);
 const tracked = await customer(application + orderPath + "/tracking");
 const travelling = (await courier("/api/courier")).find(order => order.reference === reference);
 assert.equal(tracked.stage, "out_for_delivery");
-await login(admin, "/api/v1/admin", config.adminEmail);
 const adminOrderInTransit = await admin("/api/v1/admin" + orderPath);
 assert.ok(Number.isFinite(Date.parse(tracked.estimatedAt)));
 assert.equal(tracked.estimatedAt, restaurantOrder.estimatedAt);

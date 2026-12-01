@@ -133,7 +133,7 @@ async function verifySession([label, role, setting, prefix, cookieName]) {
   return { base, prefix: prefix.slice(0, -5), cookie: pair };
 }
 
-const orderCheck = ["--order", "--configured-order", "--stripe-payment", "--stripe-refund", "--courier-location"].some(flag => process.argv.includes(flag));
+const orderCheck = ["--order", "--unpaid", "--unassigned", "--configured-order", "--stripe-payment", "--stripe-refund", "--courier-location"].some(flag => process.argv.includes(flag));
 const streamCheck = process.argv.includes("--stream");
 if (process.argv.includes("--sessions") || orderCheck || streamCheck) {
   const sessions = await Promise.allSettled(accounts.map(verifySession));
@@ -202,17 +202,60 @@ async function verifyStream({ base, prefix, cookie }) {
   }
 }
 
+async function verifyStripeCheckout(reference, total, unpaid) {
+  const id = process.env.PILOT_STRIPE_CHECKOUT_SESSION_ID;
+  const key = process.env.PILOT_STRIPE_READ_KEY;
+  if (!/^cs_test_[a-z0-9]+$/i.test(id ?? "") || !/^rk_test_[a-z0-9]+$/i.test(key ?? "")) {
+    throw new Error("Set the Stripe Test checkout session ID and restricted read key.");
+  }
+  const response = await fetch("https://api.stripe.com/v1/checkout/sessions/" + id, {
+    headers: { Authorization: "Bearer " + key },
+    redirect: "error", signal: AbortSignal.timeout(10000),
+  }).catch(() => { throw new Error("Could not connect to Stripe Test."); });
+  const checkout = await response.json().catch(() => null);
+  const statusMatches = unpaid ? checkout?.payment_status === "unpaid"
+    : checkout?.status === "complete" && checkout.payment_status === "paid" &&
+      /^pi_[a-z0-9]+$/i.test(checkout.payment_intent ?? "");
+  if (!response.ok || checkout?.id !== id || checkout.livemode !== false || checkout.mode !== "payment" ||
+      !statusMatches || checkout.client_reference_id !== reference || checkout.metadata?.reference !== reference ||
+      checkout.amount_total !== total || checkout.currency !== "eur") {
+    throw new Error(`Stripe Test checkout did not match the order, payment state and EUR total (HTTP ${response.status}).`);
+  }
+  const customerOrigin = new URL(process.env.BETTER_AUTH_URL).origin;
+  const success = new URL(`/orders/${encodeURIComponent(reference)}`, customerOrigin);
+  success.searchParams.set("payment", "return");
+  const cancel = new URL("/payment", customerOrigin);
+  cancel.searchParams.set("resume", reference);
+  cancel.searchParams.set("payment", "cancelled");
+  if (checkout.success_url !== success.href || checkout.cancel_url !== cancel.href) {
+    throw new Error("Stripe Test checkout return URLs did not match the customer origin and order.");
+  }
+  console.log(`PASS Stripe Test checkout matches the ${unpaid ? "unpaid" : "paid"} order, EUR total, and both return URLs.`);
+  return checkout.payment_intent;
+}
+
 async function verifyOrder(sessions) {
   const { PILOT_ORDER_REFERENCE: reference, PILOT_ORDER_TOTAL_CENTS: amount,
     PILOT_ORDER_STAGE: stage, PILOT_COURIER_SHIFT_TOKEN: shift,
     PILOT_ORDER_PAYMENT_STATUS: payment = "paid" } = process.env;
   const total = Number(amount);
+  const unpaid = process.argv.includes("--unpaid");
+  if (unpaid && ["--stripe-refund", "--courier-location", "--configured-order"].some(flag => process.argv.includes(flag))) {
+    throw new Error("Run refund, courier and configured-order checks after payment.");
+  }
+  const validCheckpoint = unpaid
+    ? stage === "pending_payment" && ["pending", "failed"].includes(payment)
+    : ["cancelled", "rejected"].includes(stage) ? ["refund_pending", "refunded"].includes(payment)
+      : ["ready", "out_for_delivery", "delivered"].includes(stage) && payment === "paid";
   if (!/^FIT[0-9a-f-]{36}$/i.test(reference ?? "") || !Number.isSafeInteger(total) || total <= 0 ||
-      !["ready", "out_for_delivery", "delivered", "cancelled", "rejected"].includes(stage) ||
-      !(["cancelled", "rejected"].includes(stage) ? ["refund_pending", "refunded"].includes(payment) : payment === "paid")) {
+      !validCheckpoint) {
     throw new Error("Set a valid pilot order reference, total in cents, and a supported stage and payment status.");
   }
-  const withCourier = ["ready", "out_for_delivery"].includes(stage);
+  const unassigned = process.argv.includes("--unassigned");
+  if (unassigned && (stage !== "ready" || process.argv.includes("--courier-location"))) {
+    throw new Error("Use --unassigned for a ready order before assigning a courier.");
+  }
+  const withCourier = !unassigned && ["ready", "out_for_delivery"].includes(stage);
   if (withCourier && !/^[a-f0-9]{64}$/i.test(shift ?? "")) throw new Error("An active courier shift token is required.");
   async function read(base, path, cookie, label) {
     const response = await fetch(new URL(path, base), {
@@ -222,7 +265,7 @@ async function verifyOrder(sessions) {
     return response.json();
   }
   const orderPath = "/orders/" + reference;
-  const reads = sessions.map(({ base, prefix, cookie }, index) =>
+  const reads = sessions.slice(0, unpaid ? 2 : sessions.length).map(({ base, prefix, cookie }, index) =>
     read(base, prefix + orderPath + (index === 0 ? "/tracking" : ""), cookie, accounts[index][0]));
   if (withCourier) {
     const origin = new URL(process.env.COURIER_PUBLIC_URL);
@@ -243,6 +286,19 @@ async function verifyOrder(sessions) {
       throw new Error(`${accounts[index]?.[0] ?? "Courier"} did not return the expected order, stage, payment status and EUR total.`);
     }
   }
+  if (unpaid) {
+    const { base, prefix, cookie } = sessions[2];
+    const queue = await read(base, prefix + "/orders", cookie, "Restaurant queue");
+    if (!Array.isArray(queue) || queue.some(order => order.reference === reference) || orders[1].receipt !== null) {
+      throw new Error("An unpaid checkout must stay out of the restaurant queue and have no sent receipt.");
+    }
+    console.log("PASS The unpaid order matches in customer and admin, with no sent receipt or restaurant queue entry.");
+    if (process.argv.includes("--stripe-payment")) await verifyStripeCheckout(reference, total, true);
+    return;
+  }
+  if (unassigned && orders.slice(1, accounts.length).some(order => order.courierId !== null)) {
+    throw new Error("Admin and restaurant must show that the ready order has no courier.");
+  }
   if (["ready", "out_for_delivery"].includes(stage)) {
     const expected = orderDeliveryTime(orders[0]);
     for (const [index, order] of orders.slice(1, accounts.length).entries()) {
@@ -250,10 +306,12 @@ async function verifyOrder(sessions) {
         throw new Error(`${accounts[index + 1][0]} did not agree with the customer delivery estimate.`);
       }
     }
-    if (orders[accounts.length]?.deliveryEstimate !== expected) {
+    if (withCourier && orders[accounts.length]?.deliveryEstimate !== expected) {
       throw new Error("Courier did not agree with the customer delivery estimate.");
     }
-    console.log("PASS Customer, admin, restaurant and courier agree on the active delivery estimate.");
+    console.log(unassigned
+      ? "PASS The ready order is unassigned and the customer, admin and restaurant agree on the delivery estimate."
+      : "PASS Customer, admin, restaurant and courier agree on the active delivery estimate.");
   }
   if (process.argv.includes("--configured-order")) {
     const configuration = line => JSON.stringify([line.size ?? null, line.toppings, line.removed]);
@@ -294,33 +352,8 @@ async function verifyOrder(sessions) {
   }
   let stripePaymentIntent;
   if (process.argv.includes("--stripe-payment")) {
-    const id = process.env.PILOT_STRIPE_CHECKOUT_SESSION_ID;
-    const key = process.env.PILOT_STRIPE_READ_KEY;
-    if (!["paid", "refunded"].includes(payment) || !/^cs_test_[a-z0-9]+$/i.test(id ?? "") || !/^rk_test_[a-z0-9]+$/i.test(key ?? "")) {
-      throw new Error("Set the Stripe Test checkout session ID and restricted read key and use a paid or refunded checkpoint.");
-    }
-    const response = await fetch("https://api.stripe.com/v1/checkout/sessions/" + id, {
-      headers: { Authorization: "Bearer " + key },
-      redirect: "error", signal: AbortSignal.timeout(10000),
-    }).catch(() => { throw new Error("Could not connect to Stripe Test."); });
-    const checkout = await response.json().catch(() => null);
-    if (!response.ok || checkout?.id !== id || checkout.livemode !== false || checkout.mode !== "payment" ||
-        checkout.client_reference_id !== reference || checkout.metadata?.reference !== reference ||
-        checkout.status !== "complete" || checkout.payment_status !== "paid" || checkout.amount_total !== total || checkout.currency !== "eur" ||
-        !/^pi_[a-z0-9]+$/i.test(checkout.payment_intent ?? "")) {
-      throw new Error(`Stripe Test checkout did not match the paid order and EUR total (HTTP ${response.status}).`);
-    }
-    const customerOrigin = new URL(process.env.BETTER_AUTH_URL).origin;
-    const success = new URL(`/orders/${encodeURIComponent(reference)}`, customerOrigin);
-    success.searchParams.set("payment", "return");
-    const cancel = new URL("/payment", customerOrigin);
-    cancel.searchParams.set("resume", reference);
-    cancel.searchParams.set("payment", "cancelled");
-    if (checkout.success_url !== success.href || checkout.cancel_url !== cancel.href) {
-      throw new Error("Stripe Test checkout return URLs did not match the customer origin and order.");
-    }
-    stripePaymentIntent = checkout.payment_intent;
-    console.log("PASS Stripe Test checkout matches the paid order, EUR total, and both return URLs.");
+    if (!["paid", "refunded"].includes(payment)) throw new Error("Use a paid or refunded checkpoint for --stripe-payment.");
+    stripePaymentIntent = await verifyStripeCheckout(reference, total, false);
   }
   if (process.argv.includes("--stripe-refund")) {
     const id = process.env.PILOT_STRIPE_REFUND_ID;

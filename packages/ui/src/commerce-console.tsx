@@ -132,6 +132,8 @@ const orderGerman: Record<string, string> = {
   "Incoming": "Neu eingegangen",
   "In kitchen": "In der Küche",
   "Ready for pickup": "Abholbereit",
+  "No courier assigned": "Kein Kurier zugeteilt",
+  "Open courier dispatch": "Kurierzuteilung öffnen",
   "On the road": "Unterwegs",
   "Needs attention": "Handlungsbedarf",
   "Choose next status": "Nächsten Status auswählen",
@@ -585,6 +587,10 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
     {tab === "orders" && (visibleOrders.length ? visibleOrders.map(order => <Card key={order.reference}><Card.Content>
       <small className="commerce-ref">{order.reference}</small><h2>{order.owner === "yespizz" && order.stage === "received" ? orderText("Awaiting restaurant acceptance") : orderText(order.stage, label(order.stage))}</h2>
       <p>{money(order.total)} · {orderText(order.paymentStatus, label(order.paymentStatus))} · {[order.address.line, order.address.postalCode, order.address.city].filter(Boolean).join(", ")}</p>
+      {order.stage === "ready" && !order.courierId && staffRole !== "kitchen" && <p>
+        <strong>{orderText("No courier assigned")}</strong>{" · "}
+        <a href="/dashboard/dispatch">{orderText("Open courier dispatch")}</a>
+      </p>}
       {role === "admin" && orderAttention(order) && <p><strong>{orderText(orderAttention(order) ?? "")}</strong></p>}
       <p>{orderText("Placed")} <time dateTime={order.date}>{orderTimes[orderLanguage]!.format(new Date(order.date))}</time>
         {activeStages.has(order.stage) && <> · {orderText(order.stage === "received" && order.paymentStatus === "paid" ? "Accept by" : "Delivery due")} <time dateTime={nextDeadline(order)}>{orderTimes[orderLanguage]!.format(new Date(nextDeadline(order)))}</time>
