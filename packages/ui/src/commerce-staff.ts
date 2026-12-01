@@ -177,18 +177,14 @@ export async function staffCommerce(request: Request, path: string[], owner?: st
                 db.prepare("UPDATE commerce_offers SET declined=1 WHERE reference=? AND owner=?").run(id,owner);
                 if (db.prepare("SELECT 1 FROM commerce_offers WHERE reference=? AND declined=0").get(id)) return null;
               } else {
-                const settings = db.prepare(`SELECT json_extract(data,'$.accepting') AS accepting,
-                  json_extract(data,'$.slotCapacity') AS capacity FROM commerce_records
-                  WHERE scope=? AND collection='restaurant' AND id='settings'`).get(owner);
-                if (settings?.accepting !== 1) {
-                  throw new CommerceError(409, "Your restaurant has paused orders. Resume ordering or decline this offer.");
-                }
                 const soldOut = db.prepare("SELECT id FROM commerce_records WHERE scope=? AND collection='menu-items' AND json_extract(data,'$.available')=0");
                 const unavailable = new Set(soldOut.all(owner).map(row => String(row.id)));
                 if (current.lines.some(line => unavailable.has(line.id))) {
                   throw new CommerceError(409, "An item is sold out at your restaurant. Decline the offer so another restaurant can accept it.");
                 }
                 if (current.scheduledAt) {
+                  const settings = db.prepare(`SELECT json_extract(data,'$.slotCapacity') AS capacity FROM commerce_records
+                    WHERE scope=? AND collection='restaurant' AND id='settings'`).get(owner);
                   const used = db.prepare("SELECT COUNT(*) AS n FROM commerce_orders WHERE owner=? AND json_extract(data,'$.scheduledAt')=? AND stage IN ('received','accepted','preparing','ready','out_for_delivery','delivered')").get(owner,current.scheduledAt);
                   if (Number(used?.n) >= Number(settings?.capacity ?? 10)) throw new CommerceError(409, "This delivery slot is full. Decline the offer.");
                 }

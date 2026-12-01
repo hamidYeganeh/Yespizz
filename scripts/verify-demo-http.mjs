@@ -153,7 +153,29 @@ try {
   await reader.cancel();
 }
 
-await restaurant(business + orderPath + "/status", "PATCH", { stage: "accepted", etaMinutes: 42 });
+const pendingReference = "FIT" + randomUUID();
+await customer(application + "/orders", "POST", { ...orderInput, reference: pendingReference });
+const branches = await admin("/api/v1/admin/restaurants");
+assert.ok(branches.length > 0);
+const intakeStates = branches.map(({ owner, accepting }) => ({
+  path: `/api/v1/admin/restaurants/${encodeURIComponent(owner)}`, accepting,
+}));
+try {
+  for (const { path } of intakeStates) assert.equal((await admin(path, "PATCH", { accepting: false })).accepting, false);
+  assert.ok((await admin("/api/v1/admin/restaurants")).every(branch => branch.accepting === false));
+  assert.deepEqual(await customer(deliveryPreview + "1010"), { unavailable: true });
+  await assert.rejects(customer(application + "/checkout/quote", "POST", basket), { status: 409 });
+  await assert.rejects(customer(application + `/orders/${pendingReference}/payment`, "POST", {}), { status: 409 });
+  assert.equal((await customer(application + `/orders/${pendingReference}/tracking`)).paymentStatus, "pending");
+  await restaurant(business + orderPath + "/status", "PATCH", { stage: "accepted", etaMinutes: 42 });
+  assert.equal((await restaurant(business + orderPath)).stage, "preparing");
+} finally {
+  for (const { path, accepting } of intakeStates) await admin(path, "PATCH", { accepting });
+}
+assert.deepEqual((await admin("/api/v1/admin/restaurants")).map(({ owner, accepting }) => [owner, accepting]).sort(),
+  branches.map(({ owner, accepting }) => [owner, accepting]).sort());
+assert.deepEqual(await customer(deliveryPreview + "1010"), availableDelivery);
+assert.equal((await customer(application + "/checkout/quote", "POST", basket)).total, quote.total);
 await restaurant(business + orderPath + "/status", "PATCH", { stage: "ready" });
 for (const order of [await restaurant(business + orderPath), await admin("/api/v1/admin" + orderPath)]) {
   assert.equal(order.stage, "ready");
@@ -225,29 +247,6 @@ const cancelledReference = "FIT" + randomUUID();
 const cancelledPath = "/orders/" + cancelledReference;
 await customer(application + "/orders", "POST", { ...orderInput, reference: cancelledReference });
 await customer(application + cancelledPath + "/payment", "POST", {});
-const branches = await admin("/api/v1/admin/restaurants");
-assert.ok(branches.length > 0);
-const branchPaths = branches.map(({ owner }) => `/api/v1/admin/restaurants/${encodeURIComponent(owner)}`);
-const intakeStates = [];
-try {
-  for (const [index, path] of branchPaths.entries()) {
-    const { accepting } = branches[index];
-    assert.equal(typeof accepting, "boolean");
-    intakeStates.push({ path, accepting });
-    assert.equal((await admin(path, "PATCH", { accepting: false })).accepting, false);
-  }
-  assert.ok((await admin("/api/v1/admin/restaurants")).every(branch => branch.accepting === false));
-  assert.deepEqual(await customer(deliveryPreview + "1010"), { unavailable: true });
-  await assert.rejects(customer(application + "/checkout/quote", "POST", basket), { status: 409 });
-  assert.equal((await customer(application + cancelledPath + "/tracking")).paymentStatus, "paid");
-  assert.equal((await admin("/api/v1/admin" + cancelledPath)).reference, cancelledReference);
-} finally {
-  for (const { path, accepting } of intakeStates) await admin(path, "PATCH", { accepting });
-}
-assert.deepEqual((await admin("/api/v1/admin/restaurants")).map(({ owner, accepting }) => [owner, accepting]).sort(),
-  branches.map(({ owner, accepting }) => [owner, accepting]).sort());
-assert.deepEqual(await customer(deliveryPreview + "1010"), availableDelivery);
-assert.equal((await customer(application + "/checkout/quote", "POST", basket)).total, quote.total);
 const cancelled = await customer(application + cancelledPath + "/cancel", "POST", { reason: "Local regression test" });
 assert.equal(cancelled.stage, "cancelled");
 assert.equal(cancelled.paymentStatus, "refunded");

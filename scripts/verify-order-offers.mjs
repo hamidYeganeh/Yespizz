@@ -377,8 +377,10 @@ try {
   assert.equal(updatedWhilePaused.fee, 250);
   assert.deepEqual(slots("alpha", "1010"), []);
   assert.throws(() => delivery("alpha", "1010"), { status: 409 });
-  await assert.rejects(accept("paused", "alpha"), { status: 409 });
-  assert.equal(withCommerce(db => findOrder(db, "paused")).owner, "yespizz");
+  await accept("paused", "alpha");
+  const acceptedWhilePaused = withCommerce(db => findOrder(db, "paused"));
+  assert.equal(acceptedWhilePaused.owner, "alpha");
+  assert.equal(acceptedWhilePaused.stage, "preparing");
   await staffRequest(["restaurant"], "PATCH", { accepting: true }, "alpha", "manager");
   assert.ok(slots("alpha", "1010").length > 0);
   assert.equal(delivery("alpha", "1010").fee, 250);

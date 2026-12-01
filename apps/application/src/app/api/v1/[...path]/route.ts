@@ -153,7 +153,7 @@ async function handle(request: Request, path: string[]) {
       if (method === "POST" && action === "payment") {
         sameOrigin(request);
         return startPayment(order, request.headers.get("origin") || url.origin, () => {
-          if (order.scheduledAt) delivery(order.owner, order.address.postalCode, order.scheduledAt);
+          delivery(order.owner, order.address.postalCode, order.scheduledAt);
         });
       }
       if (method === "POST" && action === "payment-status") {
