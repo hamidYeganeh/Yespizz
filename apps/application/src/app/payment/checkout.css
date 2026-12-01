@@ -6,7 +6,7 @@
   min-height: 100svh;
   margin-inline: auto;
   padding: max(var(--page-gutter), env(safe-area-inset-top)) var(--page-gutter)
-    calc(22 * var(--spacing) + env(safe-area-inset-bottom));
+    env(safe-area-inset-bottom);
   color: var(--foreground);
   background: var(--surface);
 }
@@ -178,10 +178,11 @@
     max(var(--page-gutter), env(safe-area-inset-bottom));
 }
 .checkout-bottom {
-  position: fixed;
+  position: sticky;
   bottom: 0;
-  inset-inline: 0;
-  margin: auto;
+  width: auto;
+  margin: var(--page-gutter) calc(-1 * var(--page-gutter)) 0;
+  flex-wrap: wrap;
   justify-content: space-between;
   z-index: 2;
 }
@@ -191,12 +192,23 @@
 }
 .checkout-bottom button,
 .offer-sheet footer button {
-  height: calc(12 * var(--spacing));
-  padding-inline: 1.4rem;
+  min-height: max(2.75rem, calc(12 * var(--spacing)));
+  height: auto;
+  padding: .5em 1.4rem;
   border-radius: 999px;
   background: var(--accent);
   color: var(--accent-foreground);
   font-weight: 600;
+}
+.checkout-bottom button {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+@media (max-height: 34rem) {
+  .checkout:has(input:focus) .checkout-bottom { position: static; }
 }
 .checkout-bottom button:only-child,
 .offer-sheet footer button {

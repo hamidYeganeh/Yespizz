@@ -268,6 +268,9 @@ export function PaymentFlow() {
   const deliveryKey = screen === "delivery" && online && owner && address
     ? JSON.stringify({ owner, address, scheduledAt }) : "";
   const deliveryResult = deliveryCheck?.key === deliveryKey ? deliveryCheck.result : null;
+  const unavailableSlot = Boolean(scheduledAt && slotStatus === "ready" && !slots.includes(scheduledAt));
+  const chooseDeliveryTime = german ? "Diese Lieferzeit ist nicht mehr verfügbar. Wähle eine andere Zeit."
+    : "This delivery time is no longer available. Choose another time.";
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [contact, setContact] = useState({ name: "", email: "", phone: "" });
@@ -367,11 +370,12 @@ export function PaymentFlow() {
       .then(result => { if (active) setDeliveryCheck({ key: deliveryKey, result }); })
       .catch(failure => {
         if (active) setDeliveryCheck({ key: deliveryKey, result: {
-          error: failure instanceof Error ? failure.message : "Delivery could not be verified.",
+          error: failure instanceof CommerceRequestError && failure.code === "DELIVERY_TIME_UNAVAILABLE"
+            ? chooseDeliveryTime : failure instanceof Error ? failure.message : "Delivery could not be verified.",
         } });
       });
     return () => { active = false; };
-  }, [deliveryKey, availabilityAttempt]);
+  }, [deliveryKey, availabilityAttempt, chooseDeliveryTime]);
 
   async function handleOnline(work: () => Promise<void>) {
     if (inFlight.current) return;
@@ -382,6 +386,13 @@ export function PaymentFlow() {
     catch (failure) {
       if (failure instanceof CommerceRequestError && failure.status === 401) {
         router.push(signInHref(window.location.pathname + window.location.search));
+        return;
+      }
+      if (failure instanceof CommerceRequestError && failure.code === "DELIVERY_TIME_UNAVAILABLE") {
+        setConfirmedQuote(null);
+        setAvailabilityAttempt(attempt => attempt + 1);
+        show("delivery", true);
+        setError(chooseDeliveryTime);
         return;
       }
       if (failure instanceof DOMException && failure.name === "TimeoutError") {
@@ -522,7 +533,7 @@ export function PaymentFlow() {
   return (
     <PageTransition pageKey={screen} effect="slide">
       <main className="checkout">
-        {error && <p role="alert">{error}</p>}
+        {error && !(screen === "delivery" && unavailableSlot && error === chooseDeliveryTime) && <p role="alert">{error}</p>}
         {resume && <Card className="checkout-card">
           {returnedWithoutPayment && <OpenPaymentApp reference={resume} outcome="cancelled" german={german} />}
           {returnedWithoutPayment && <p role="status">{german
@@ -748,7 +759,10 @@ export function PaymentFlow() {
               </div>}
               {shopsStatus === "ready" && !shops.length && <p role="status">{german ? "Derzeit nimmt kein Restaurant Bestellungen an." : "No restaurants are accepting orders yet."}</p>}
               {owner && !shops.find(shop => shop.owner === owner)?.paymentsAvailable && <p>{german ? "Online-Zahlungen sind derzeit nicht verfügbar." : "Online payments are currently unavailable."}</p>}
-              <label>{german ? "Lieferzeit" : "Delivery time"}<select className="block w-full rounded-xl bg-surface-secondary p-3" value={scheduledAt} onChange={event => setScheduledAt(event.target.value)}>
+              <label>{german ? "Lieferzeit" : "Delivery time"}<select className="block w-full rounded-xl bg-surface-secondary p-3" value={scheduledAt} aria-invalid={unavailableSlot} aria-describedby={unavailableSlot ? "checkout-delivery-time-error" : undefined} onChange={event => {
+                setScheduledAt(event.target.value);
+                if (error === chooseDeliveryTime) setError("");
+              }}>
                 <option value="">{german ? "So bald wie möglich" : "As soon as possible"}</option>
                 {scheduledAt && Number.isFinite(Date.parse(scheduledAt)) && !slots.includes(scheduledAt) && <option value={scheduledAt} disabled>
                   {format.dateTime(new Date(scheduledAt), { timeZone: "Europe/Vienna", dateStyle: "short", timeStyle: "short" })}
@@ -764,7 +778,8 @@ export function PaymentFlow() {
                 </Button>
               </p>}
               {deliveryKey && !deliveryResult && <p role="status">{german ? "Lieferung wird geprüft …" : "Checking delivery…"}</p>}
-              {deliveryResult && ("error" in deliveryResult ? <div>
+              {unavailableSlot && <p id="checkout-delivery-time-error" role="alert">{chooseDeliveryTime}</p>}
+              {!unavailableSlot && deliveryResult && ("error" in deliveryResult ? <div>
                 <p role="alert">{deliveryResult.error}</p>
                 <Button size="sm" variant="secondary" onPress={() => {
                   setDeliveryCheck(null);
@@ -933,7 +948,7 @@ export function PaymentFlow() {
                     <small>{dish("total")}</small>
                     <strong>{money(currentQuote ? currentQuote.total / 100 : total, subtotal)}</strong>
                   </div>
-                  <Button isDisabled={pending || ((hasUnavailableItems || basketOverLimit) ? screen === "items" : screen === "delivery" && (!address || (online && (!deliveryResult || "error" in deliveryResult || !shops.find(shop => shop.owner === owner)?.paymentsAvailable))))} data-own-sound={screen === "payment" ? "" : undefined} onPress={advance}>
+                  <Button isDisabled={pending || ((hasUnavailableItems || basketOverLimit) ? screen === "items" : screen === "delivery" && (!address || (online && (unavailableSlot || !deliveryResult || "error" in deliveryResult || !shops.find(shop => shop.owner === owner)?.paymentsAvailable))))} data-own-sound={screen === "payment" ? "" : undefined} onPress={advance}>
                     {(hasUnavailableItems || basketOverLimit) && screen !== "items" ? (german ? "Warenkorb prüfen" : "Review basket") :
                       screen === "payment" && online ? currentQuote ? demoPayment ? (german ? "Demo-Bestellung aufgeben" : "Place demo order") : (german ? "Zahlungspflichtig bestellen" : "Pay and place order") : (german ? "Preis prüfen" : "Review price") : t(screen === "payment" ? "confirmDemo" : "continue")}
                   </Button>

@@ -628,6 +628,32 @@ try {
   } finally {
     process.env.ORDER_DATABASE_PATH = sourceOrders;
   }
+  await staffRequest(["restaurant"], "PATCH", { slotCapacity: 1 }, "alpha", "manager");
+  writeRecord("alpha", "menu-items", "2", { available: true });
+  const [lastSlot] = slots("alpha", "1010");
+  assert.ok(lastSlot);
+  const slotOrders = ["last-slot-first", "last-slot-second"];
+  for (const reference of slotOrders) {
+    seed(reference);
+    withCommerce(db => {
+      const order = findOrder(db, reference);
+      order.scheduledAt = lastSlot;
+      saveOrder(db, order);
+    }, true);
+  }
+  const claims = await Promise.allSettled(slotOrders.map(reference => accept(reference, "alpha")));
+  assert.equal(claims.filter(result => result.status === "fulfilled").length, 1);
+  const losingClaim = claims.find(result => result.status === "rejected");
+  assert.equal(losingClaim.reason.status, 409);
+  assert.match(losingClaim.reason.message, /slot is full/);
+  const owners = withCommerce(db => slotOrders.map(reference => findOrder(db, reference).owner));
+  assert.deepEqual(owners.sort(), ["alpha", "yespizz"]);
+  assert.ok(!slots("alpha", "1010").includes(lastSlot));
+  await staffRequest(["restaurant"], "PATCH", { slotCapacity: 1 }, "beta", "manager");
+  await accept(slotOrders[claims.findIndex(result => result.status === "rejected")], "beta");
+  assert.throws(() => quoteWithOffers({ ...basket, scheduledAt: lastSlot }), { status: 409, code: "DELIVERY_TIME_UNAVAILABLE" });
+  assert.throws(() => delivery("yespizz", "1010", lastSlot), { status: 409, code: "DELIVERY_TIME_UNAVAILABLE" });
+
   const stream = await staffRequest(["orders", "stream"], "GET", undefined, "beta");
   const streamReader = stream.body.getReader();
   try {

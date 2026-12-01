@@ -216,9 +216,13 @@ jobs:
             echo "Unexpected background location permission."
             exit 1
           fi
-      - name: Verify the origin embedded in the APK
+      - name: Verify the application ID and origin embedded in the APK
         working-directory: apps/${{ matrix.app }}/android
-        run: unzip -p app/build/outputs/apk/debug/app-debug.apk assets/capacitor.config.json | node ../../../scripts/check-native-package.mjs
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          unzip -p "$apk" assets/capacitor.config.json | node ../../../scripts/check-native-package.mjs '${{ matrix.app }}'
+          manifest=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk")
+          grep -F "package: name='com.yespiz.${{ matrix.app }}'" <<< "$manifest"
       - name: Verify the customer payment return route
         if: matrix.app == 'application'
         working-directory: apps/application/android

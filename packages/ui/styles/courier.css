@@ -26,6 +26,8 @@
 .courier-shell .courier-empty p {margin:0;color:var(--muted)}
 .courier-shell .courier-tabs {gap:.25rem}
 .courier-shell article h2 {overflow-wrap:anywhere}
+.courier-shell button, .courier-shell nav a {white-space:normal;overflow-wrap:anywhere}
+.courier-summary > div {min-width:0;overflow-wrap:anywhere}
 
 .courier-shell .courier-notes {margin:1rem 0;padding:1rem;border-radius:var(--radius);background:var(--surface-secondary);overflow-wrap:anywhere}
 .courier-notes strong {font-size:.85rem}

@@ -79,6 +79,10 @@ function openAt(settings: ReturnType<typeof restaurantSettings>, date: Date) {
 
 type Availability = { minimum: number; fee: number; etaMinutes: number; slotCapacity: number; deliveryTaxRate?: number };
 
+function unavailableDeliveryTime() {
+  return new CommerceError(409, "This delivery time is unavailable. Select another time.", "DELIVERY_TIME_UNAVAILABLE");
+}
+
 export function eligibleRestaurants(postalCode: string, scheduledAt?: string) {
   return businesses().flatMap(shop => {
     try {
@@ -96,6 +100,7 @@ export function eligibleRestaurants(postalCode: string, scheduledAt?: string) {
 export function delivery(owner: string, postalCode: string, scheduledAt?: string): Availability {
   if (owner === "yespizz") {
     const first = eligibleRestaurants(postalCode, scheduledAt)[0];
+    if (!first && scheduledAt) throw unavailableDeliveryTime();
     if (!first) throw new CommerceError(409, "No restaurant can deliver this order.");
     return first.availability;
   }
@@ -107,7 +112,7 @@ export function delivery(owner: string, postalCode: string, scheduledAt?: string
   if (scheduledAt) {
     const time = Date.parse(scheduledAt);
     if (!Number.isFinite(time) || time % (30 * 60000) !== 0 || time < Date.now() + 5 * 60000 || time > Date.now() + 7 * 86400000 || !openAt(settings, new Date(time))) {
-      throw new CommerceError(409, "This delivery time is unavailable.");
+      throw unavailableDeliveryTime();
     }
   } else if (!openAt(settings, new Date())) throw new CommerceError(409, "The restaurant is closed. Select a later delivery time.");
   return { minimum: zone.minimum ?? settings.minimum, fee: zone.fee ?? settings.fee,
@@ -234,7 +239,11 @@ export function quoteWithOffers(input: z.output<typeof quoteSchema>) {
       baseAllergens: dish.allergens };
   });
   const subtotal = lines.reduce((total, line) => total + line.unitPrice * line.quantity, 0);
-  const stocked = eligibleRestaurants(input.address.postalCode, input.scheduledAt).filter(shop => {
+  const availableRestaurants = eligibleRestaurants(input.address.postalCode, input.scheduledAt);
+  if (input.scheduledAt && !availableRestaurants.length) {
+    throw unavailableDeliveryTime();
+  }
+  const stocked = availableRestaurants.filter(shop => {
     const unavailable = unavailableItems(shop.owner);
     return lines.every(line => !unavailable.has(line.id));
   });

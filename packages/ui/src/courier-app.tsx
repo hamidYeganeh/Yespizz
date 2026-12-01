@@ -18,7 +18,6 @@ const german: Readonly<Record<string, string>> = {
   "Awaiting pickup": "Wartet auf Abholung",
   "Out for delivery": "Unterwegs",
   "Delivery destination": "Lieferziel",
-  "Awaiting pickup · Delivery address": "Wartet auf Abholung · Lieferadresse",
   "Delivery notes": "Zustellhinweise",
   "Estimated delivery": "Voraussichtliche Zustellung",
   "Destination map": "Karte zum Lieferziel",
@@ -40,6 +39,7 @@ const german: Readonly<Record<string, string>> = {
   "Location is unavailable on this device.": "Der Standort ist auf diesem Gerät nicht verfügbar.",
   "Location shared.": "Standort geteilt.",
   "Location could not be sent. Retrying.": "Standort konnte nicht gesendet werden. Erneuter Versuch.",
+  "Location sharing stopped because this delivery is no longer available.": "Die Standortfreigabe wurde beendet, weil diese Lieferung nicht mehr verfügbar ist.",
   "Could not get a location fix. Retrying.": "Standort konnte nicht ermittelt werden. Erneuter Versuch.",
   "Location is unavailable. Check your device permissions and try again.": "Standort nicht verfügbar. Prüfe die Standortberechtigung und versuche es erneut.",
   "Location sharing is paused until the connection returns.": "Standortfreigabe pausiert, bis die Verbindung wiederhergestellt ist.",
@@ -60,6 +60,18 @@ export default function CourierApp(){
   const [jobs,setJobs]=useState<Job[]|null>(null),[loading,setLoading]=useState(true);
   const [code,setCode]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false);
   const [route,setRoute]=useState(false),[selected,select]=useState("");
+  const viewHeading = useRef<HTMLHeadingElement>(null);
+  const focusView = useRef(false);
+  useEffect(() => {
+    if (!focusView.current) return;
+    focusView.current = false;
+    viewHeading.current?.focus();
+  }, [route]);
+  function showRoute(next: boolean) {
+    if (next === route) return;
+    focusView.current = true;
+    setRoute(next);
+  }
   const [mapReference, setMapReference] = useState<string>();
   const [sharedReference, setSharedReference] = useState<string>();
   const [connectionLost, setConnectionLost] = useState(false);
@@ -78,6 +90,7 @@ export default function CourierApp(){
       const response=await fetch("/api/courier",{cache:"no-store",signal});
       if(response.status!==401 && !response.ok)throw Error("Cannot load deliveries.");
       const data=response.ok?await response.json():null;
+      if (response.ok && !Array.isArray(data)) throw Error("Invalid delivery list.");
       if (sequence.current === version) {
         setJobs(data);
         if (response.status === 401) {
@@ -172,8 +185,14 @@ export default function CourierApp(){
             body: JSON.stringify({ action: "location", reference: deliveryReference, lat: coords.latitude, lng: coords.longitude }),
             signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
           });
-          if (!response.ok) throw new Error("Location update failed.");
           if (controller.signal.aborted) return;
+          if (response.status === 401 || response.status === 409) {
+            setSharedReference(undefined);
+            setLocationStatus("Location sharing stopped because this delivery is no longer available.");
+            void refresh(true);
+            return;
+          }
+          if (!response.ok) throw new Error("Location update failed.");
           setLocationStatus("Location shared.");
           void refresh(true);
         } catch {
@@ -210,10 +229,10 @@ export default function CourierApp(){
       <button type="button" onClick={() => void refresh(true)}>{t("Try again")}</button>
     </section>}
     {loading?<p role="status">{t("Loading shift…")}</p>:!jobs?(connectionLost ? null : <form onSubmit={e=>{e.preventDefault();void act("login");}}><span className="courier-icon"><Package/></span><h1>{t("Start your shift")}</h1><label>{t("Restaurant shift code")}<input required autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} aria-invalid={error === "Invalid or expired code."} aria-describedby={error === "Invalid or expired code." ? "courier-action-error" : undefined} value={code} onChange={e=>{setCode(e.target.value);if(error === "Invalid or expired code.")setError("");}}/></label><button className="primary" disabled={busy}>{t("Activate shift")}</button></form>):<>
-    <section className="courier-summary"><ProgressRing value={jobs.length} total={3}/><div><small>{t("Active shift")}</small><h1>{route?t("Current route"):t("Active delivery")}</h1></div></section>
-    {!job?<article className="courier-empty"><span className="courier-icon"><Package/></span><h2>{t("No assigned deliveries")}</h2><p>{t("New orders will appear here when your restaurant dispatches them.")}</p></article>:route?<section>{jobs.map((o,i)=><button className="courier-stop" key={o.reference} onClick={()=>{select(o.reference);setLocationStatus("");setRoute(false);}}><b>{i+1}</b><span>{o.address.line}<small>{o.stage==="ready"?t("Awaiting pickup"):t("Out for delivery")}</small></span></button>)}</section>:<>
+    <section className="courier-summary"><ProgressRing value={jobs.length} total={3}/><div><small>{t("Active shift")}</small><h1 ref={viewHeading} tabIndex={-1}>{route?t("Current route"):t("Active delivery")}</h1></div></section>
+    {!job?<article className="courier-empty"><span className="courier-icon"><Package/></span><h2>{t("No assigned deliveries")}</h2><p>{t("New orders will appear here when your restaurant dispatches them.")}</p></article>:route?<section>{jobs.map((o,i)=><button className="courier-stop" key={o.reference} onClick={()=>{select(o.reference);setLocationStatus("");showRoute(false);}}><b>{i+1}</b><span>{o.address.line}<small>{o.stage==="ready"?t("Awaiting pickup"):t("Out for delivery")}</small></span></button>)}</section>:<>
     <article>
-      <small>{job.stage === "ready" ? t("Awaiting pickup · Delivery address") : t("Delivery destination")}</small>
+      <small role="status">{job.stage === "ready" ? t("Awaiting pickup") : t("Out for delivery")}</small>
       <h2>{address}</h2>
       <small>{job.reference} · {new Intl.NumberFormat(language === "de" ? "de-AT" : "en-AT", { style: "currency", currency: job.currency }).format(job.total / 100)}</small>
       {job.deliveryEstimate && <p>{t("Estimated delivery")}{" "}
@@ -256,7 +275,7 @@ export default function CourierApp(){
         onClick={() => void act(job.stage === "ready" ? "pickup" : "deliver", job.reference)}>
         {job.stage === "ready" ? t("Confirm pickup") : t("Confirm delivery")}
       </button>}
-      <footer className="courier-tabs"><button aria-pressed={!route} onClick={()=>setRoute(false)}><Package/>{t("Delivery")}</button><button aria-label={t("Current route")} aria-pressed={route} onClick={()=>{setMapReference(undefined);setRoute(true);}}><Route/>{t("Current route")}</button></footer>
+      <footer className="courier-tabs"><button aria-pressed={!route} onClick={()=>showRoute(false)}><Package/>{t("Delivery")}</button><button aria-label={t("Current route")} aria-pressed={route} onClick={()=>{setMapReference(undefined);showRoute(true);}}><Route/>{t("Current route")}</button></footer>
     </div></>}
   </main>;
 }
