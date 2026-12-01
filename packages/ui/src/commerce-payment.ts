@@ -259,15 +259,21 @@ function applyRefund(refund: StripeRefund) {
 
 export async function settleDelivery(order: Order) {
   if (!order.sharedPayout || !order.paymentIntent) return;
-  if (getRecord("system", "restaurant-transfers", order.reference)) return;
-  const destination = getRecord(order.owner, "stripe-connect", "account")?.accountId;
-  if (typeof destination !== "string") throw new CommerceError(409, "Restaurant payout account unavailable.");
-  const amount = order.total - Math.round(order.total * restaurantCommission(order.owner) / 100);
-  if (amount <= 0) return;
-  const payment = await stripe<{latest_charge:string}>(`payment_intents/${encodeURIComponent(order.paymentIntent)}`);
-  const transfer = await stripe<{id:string}>("transfers", { amount: String(amount), currency: order.currency, destination,
-    source_transaction: payment.latest_charge, transfer_group: order.reference }, `delivery-${order.reference}`);
-  writeRecord("system", "restaurant-transfers", order.reference, { transferId: transfer.id });
+  try {
+    if (getRecord("system", "restaurant-transfers", order.reference)) return;
+    const destination = getRecord(order.owner, "stripe-connect", "account")?.accountId;
+    if (typeof destination !== "string") throw new CommerceError(409, "Restaurant payout account unavailable.");
+    const amount = order.total - Math.round(order.total * restaurantCommission(order.owner) / 100);
+    if (amount <= 0) return;
+    const payment = await stripe<{latest_charge:string}>(`payment_intents/${encodeURIComponent(order.paymentIntent)}`);
+    const transfer = await stripe<{id:string}>("transfers", { amount: String(amount), currency: order.currency, destination,
+      source_transaction: payment.latest_charge, transfer_group: order.reference }, `delivery-${order.reference}`);
+    writeRecord("system", "restaurant-transfers", order.reference, { transferId: transfer.id });
+  } catch (error) {
+    console.error(JSON.stringify({ event: "restaurant_settlement_failed", reference: order.reference,
+      status: error instanceof CommerceError ? error.status : 500 }));
+    throw error;
+  }
 }
 
 export async function refundPayment(order: Order) {

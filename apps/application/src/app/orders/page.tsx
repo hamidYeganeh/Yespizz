@@ -16,6 +16,7 @@ import { useProfileValue } from "../profile/profile-data";
 import { orderHref } from "./order-href";
 import { sampleOrders, type StoredOrder, type OrderStatus } from "./order-data";
 import { commerceApi } from "@/lib/commerce-client";
+import { orderStatusLabel } from "@/lib/order-status";
 import type { OnlineOrderData } from "./online-order";
 import "../home.css";
 import "./orders.css";
@@ -57,21 +58,40 @@ function OrdersFeed() {
   const [message, setMessage] = useState("");
   const [remote, setRemote] = useState<StoredOrder[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+  const [reload, setReload] = useState(0);
   useEffect(() => {
     if (offline) return;
-    let running = true;
-    const load = () => commerceApi<OnlineOrderData[]>("orders").then(data => {
-      if (!running) return;
-      setRemote(data.map(order => ({ reference: order.reference, date: order.date, total: order.total / 100,
-        stage: order.stage, paymentMethod: order.paymentStatus, address: [order.address.line, order.address.city].filter(Boolean).join(", "),
-        items: order.lines.reduce<Record<string, number>>((items, line) => ({ ...items, [line.id]: (items[line.id] ?? 0) + line.quantity }), {}),
-        status: order.stage === "delivered" ? "completed" : ["cancelled", "rejected"].includes(order.stage) ? "cancelled" : "active" })));
-      setLoaded(true);
-    }).catch(error => { if (running) { setMessage(error.message); setLoaded(true); } });
+    const lifetime = new AbortController();
+    let pending = false;
+    const load = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)]);
+        const data = await commerceApi<OnlineOrderData[]>("orders", "GET", undefined, signal);
+        if (lifetime.signal.aborted) return;
+        setRemote(data.map(order => ({ reference: order.reference, date: order.date, total: order.total / 100,
+          stage: order.stage, paymentMethod: order.paymentStatus, address: [order.address.line, order.address.city].filter(Boolean).join(", "),
+          items: order.lines.reduce<Record<string, number>>((items, line) => ({ ...items, [line.id]: (items[line.id] ?? 0) + line.quantity }), {}),
+          status: order.stage === "delivered" ? "completed" : ["cancelled", "rejected"].includes(order.stage) ? "cancelled" : "active" })));
+        setLoaded(true);
+        setUnavailable(false);
+      } catch {
+        if (!lifetime.signal.aborted) setUnavailable(true);
+      } finally {
+        pending = false;
+      }
+    };
     void load();
     const interval = setInterval(load, 12000);
-    return () => { running = false; clearInterval(interval); };
-  }, []);
+    window.addEventListener("online", load);
+    return () => {
+      lifetime.abort();
+      clearInterval(interval);
+      window.removeEventListener("online", load);
+    };
+  }, [reload]);
   const orders = offline ? [...saved, ...sampleOrders] : remote;
   const cancelled = useSyncExternalStore(subscribe, () => orders.filter(o => localStorage.getItem("yespiz-cancelled-" + o.reference) === "yes").map(o => o.reference).join(","), () => "");
   const delivered = useSyncExternalStore(subscribe, () => orders.filter(o => localStorage.getItem("yespiz-delivered-" + o.reference) === "yes").map(o => o.reference).join(","), () => "");
@@ -120,7 +140,10 @@ function OrdersFeed() {
         {tabs.map(key => <Tabs.Tab key={key} id={key}>{t(`orderList.${key}`)}<Tabs.Indicator /></Tabs.Tab>)}
       </Tabs.List></Tabs.ListContainer>
       <Tabs.Panel key={tab} id={tab}><div className="orders-list">
-        {(offline ? ready : loaded) && !visible.length && <div className="orders-empty"><Image src="/empty/orders.webp" alt="" width={180} height={177} /><h2>{t("orderList.empty")}</h2>
+        {!offline && unavailable && <div><p role="status">{de ? "Bestellungen konnten nicht aktualisiert werden. Wir versuchen es erneut." : "Could not refresh orders. We’ll try again."}</p>
+          <Button variant="secondary" onPress={() => setReload(value => value + 1)}>{de ? "Erneut versuchen" : "Try again"}</Button></div>}
+        {!offline && !loaded && !unavailable && <p role="status">{de ? "Bestellungen werden geladen …" : "Loading orders…"}</p>}
+        {(offline ? ready : loaded && !unavailable) && !visible.length && <div className="orders-empty"><Image src="/empty/orders.webp" alt="" width={180} height={177} /><h2>{t("orderList.empty")}</h2>
           <p>{t(({active:"orderList.emptyActive", completed:"orderList.emptyCompleted", cancelled:"orderList.emptyCancelled"} as const)[tab])}</p></div>}
         {(offline ? ready : loaded) && visible.map(order => {
           const lines = Object.entries(order.items ?? {}).filter(([,qty]) => qty > 0);
@@ -131,7 +154,9 @@ function OrdersFeed() {
               <div className="orders-copy"><h2><Link href={orderHref(order.reference)}>{dish ? t(`menu.${dish.key}`) : order.reference}</Link></h2>
                 <p>{count ? t("orderList.items",{count}) : fmt.dateTime(new Date(order.date))}{order.distance && " | " + fmt.number(order.distance) + " km"}</p>
                 <div><b>{fmt.number(order.total,{style:"currency",currency:"EUR",maximumFractionDigits:2,minimumFractionDigits:0})}</b>
-                  <span className="orders-status" data-status={tab}>{!offline && tab === "active" && order.paymentMethod !== "paid" ? "Payment pending" : t(`orderList.${tab === "active" ? "paid" : tab}`)}</span></div></div></div>
+                  <span className="orders-status" data-status={tab}>{!offline && order.stage
+                    ? orderStatusLabel(order.stage === "pending_payment" ? order.paymentMethod ?? order.stage : order.stage, de)
+                    : t(`orderList.${tab === "active" ? "paid" : tab}`)}</span></div></div></div>
             {tab === "active" && <>{offline && <div className="orders-progress" aria-hidden="true"><Pizza size={18} /></div>}
               <div className="orders-actions">{(offline || ["received","accepted"].includes(order.stage ?? "")) && <Button variant="secondary" onPress={() => router.push(orderHref(order.reference, true), {transitionTypes:["slide"]})}>{t("orderList.cancel")}</Button>}
                 <ButtonLink href={orderHref(order.reference)} transitionTypes={["slide"]}>{t("orderList.track")} <MapPin size={16} /></ButtonLink></div></>}

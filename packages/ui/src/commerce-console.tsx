@@ -181,6 +181,7 @@ const orderGerman: Record<string, string> = {
   "Refund pending": "Rückerstattung ausständig",
   "Payment unconfirmed for at least 30 minutes": "Zahlung seit mindestens 30 Minuten unbestätigt",
   "Waiting for restaurant for at least 5 minutes": "Wartet seit mindestens fünf Minuten auf das Restaurant",
+  "Delivery overdue": "Lieferung überfällig",
   "pending_payment": "Zahlung ausständig",
   "received": "Eingegangen",
   "accepted": "Angenommen",
@@ -241,6 +242,10 @@ function orderAttention(order: StaffOrder) {
   }
   if (order.stage === "received" && order.paymentStatus === "paid" && Date.parse(acceptanceDeadline(order)) <= Date.now()) {
     return "Waiting for restaurant for at least 5 minutes";
+  }
+  if (["accepted", "preparing", "ready", "out_for_delivery"].includes(order.stage) &&
+      order.paymentStatus === "paid" && Date.parse(orderDeliveryTime(order)) <= Date.now()) {
+    return "Delivery overdue";
   }
   return null;
 }
@@ -330,11 +335,13 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
         role === "admin" ? api<StaffOrder[]>("orders?attention=1", "GET", undefined, signal) : undefined,
       ]);
       if (revision !== orderRevision.current) return;
-      if (snapshot.status === "fulfilled") applyOrders(snapshot.value);
+      if (snapshot.status === "fulfilled" && Array.isArray(snapshot.value)) applyOrders(snapshot.value);
       else setOrdersUnavailable(true);
       if (role === "admin") {
-        setAttentionUnavailable(attention.status === "rejected");
-        if (attention.status === "fulfilled" && attention.value) setAttentionOrders(attention.value);
+        if (attention.status === "fulfilled" && Array.isArray(attention.value)) {
+          setAttentionOrders(attention.value);
+          setAttentionUnavailable(false);
+        } else setAttentionUnavailable(true);
       }
     } catch {
       if (revision === orderRevision.current) setOrdersUnavailable(true);
@@ -409,6 +416,7 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
         try {
           const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
           const snapshot = await api<StaffOrder[]>("orders", "GET", undefined, signal);
+          if (!Array.isArray(snapshot)) throw new Error("Invalid order snapshot");
           if (active && startedAt === orderRevision.current) {
             applyOrders(snapshot);
             setOrderConnection("polling");
@@ -436,6 +444,8 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
             lastStreamEvent = Date.now();
             live = true;
             applyOrders(snapshot);
+            pollController?.abort();
+            pollController = null;
             setOrderConnection("live");
           } catch {
             live = false;
@@ -469,6 +479,7 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
       }
       window.addEventListener("online", reconnect);
       window.addEventListener("offline", disconnect);
+      window.addEventListener("focus", poll);
       retryRestaurantOrders.current = async () => {
         if (!live) connect();
         await poll();
@@ -489,6 +500,7 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
         retryRestaurantOrders.current = null;
         window.removeEventListener("online", reconnect);
         window.removeEventListener("offline", disconnect);
+        window.removeEventListener("focus", poll);
         clearInterval(timer);
         stream?.close();
       };

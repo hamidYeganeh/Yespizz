@@ -42,6 +42,10 @@ Run `node --env-file=/etc/yespizz/staging.env scripts/smoke-staging.mjs` from ou
 
 Run `node scripts/monitor-orders.mjs` periodically with `ORDER_DATABASE_PATH` set on the persistent host. Wire exit code 1 to the on-call order alert and exit code 2 to a monitoring failure alert. Exit code 0 means the query succeeded and found no flagged orders. Output contains only counts grouped by order and payment status. The operator can inspect individual orders in the admin attention queue.
 
+Route the `stripe_webhook_processing_failed` event from the customer service journal to the shift alert receiver. The event records the HTTP status without the request payload or signature. Configure the provider-side webhook delivery alert as well so failures at the proxy or host are visible. In Stripe Test, check that a failed delivery is visible to the shift operator, restore the failing dependency, and retry the delivery from Stripe before reconciling the matching order in admin.
+
+If Stripe Connect is enabled, route `restaurant_settlement_failed` events from the courier and staff service journals to the same receiver. Use the order reference to reconcile the transfer in Stripe and the order in admin. The delivery remains open until settlement succeeds. After restoring the dependency, repeat the delivery confirmation on the assigned courier's device. The transfer uses the same idempotency key on retry.
+
 For a pilot report, run `node scripts/pilot-order-report.mjs <start-ISO> <end-ISO>` against the dedicated pilot database. It reports orders created within the interval and their outcomes as of query time. Payment completion uses orders with a recorded payment session, a prior expired session, or confirmation as its denominator. Average acceptance time starts at payment confirmation and reports the number of orders with a valid timing sample. Set `PILOT_EXCLUDE_ORDER_REFERENCES` to the comma-separated order references from internal rehearsals on staging. Use separate pilot storage to keep local demo orders out of the report.
 
 The delivery measure compares completed deliveries with the initial target saved in the order. Scheduled orders use the booked time. Immediate orders use payment confirmation time plus the original estimated minutes. Later courier estimates do not change this baseline. Deliveries missing a usable target or completion event are excluded from the rate and remain visible in the total delivered count.
@@ -61,7 +65,7 @@ For the customization exercise, place two configurations of the same product and
 
 Add `--webhook` and supply `STRIPE_WEBHOOK_SECRET` to check that the public proxy preserves the POST body and Stripe signature header. It sends a probe with an event type that cannot update orders. Verify actual sender delivery and checkout events separately in Stripe Test.
 
-Add `--stream` to the session smoke command to check that the authenticated restaurant stream delivers its initial order snapshot and a heartbeat within fifteen seconds through the public proxy. During the pilot, also temporarily interrupt the stream and verify that the restaurant UI refreshes by polling and reconciles after reconnection.
+Add `--stream` to the session smoke command to check that the authenticated restaurant stream delivers a snapshot and heartbeat within fifteen seconds through the public proxy. The command disconnects, fetches the polling endpoint, then opens a new stream and requires a fresh snapshot and heartbeat. During the pilot, also interrupt the browser stream and verify that the restaurant UI refreshes by polling and reconciles after reconnection.
 
 Add `--delivery` with `PILOT_DELIVERY_POSTCODE`, `PILOT_OUTSIDE_POSTCODE`, `PILOT_DELIVERY_MINIMUM_CENTS` and `PILOT_DELIVERY_FEE_CENTS` from the approved branch setup. Run during the test shift to verify that the public customer domain returns the approved amounts and the earliest available delivery, and that the outside postcode is unavailable.
 

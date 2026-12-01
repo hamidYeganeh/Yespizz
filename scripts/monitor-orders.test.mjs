@@ -41,11 +41,11 @@ test("order alerts retry, deduplicate, and report recovery", () => {
   }
 
   try {
-    db.exec("CREATE TABLE commerce_orders(stage, payment, date, events, reference)");
+    db.exec("CREATE TABLE commerce_orders(stage, payment, date, events, reference, data)");
     verify(0, []);
     db.exec(`
       INSERT INTO commerce_orders VALUES
-        ('pending_payment', 'pending', '2000-01-01T00:00:00.000Z', '[]', 'test-order');
+        ('pending_payment', 'pending', '2000-01-01T00:00:00.000Z', '[]', 'test-order', '{}');
     `);
     verify(2, ["attention"], 503);
     verify(1, ["attention"]);
@@ -56,6 +56,12 @@ test("order alerts retry, deduplicate, and report recovery", () => {
     verify(2, ["ok"], 503);
     verify(0, ["ok"]);
     verify(0, []);
+    db.exec(`UPDATE commerce_orders SET stage = 'out_for_delivery', data = '{"estimatedAt":"2099-01-01T00:00:00Z","etaMinutes":30}'`);
+    verify(0, []);
+    db.exec(`UPDATE commerce_orders SET data = '{"etaMinutes":30}'`);
+    verify(1, ["attention"]);
+    db.exec("UPDATE commerce_orders SET stage = 'delivered'");
+    verify(0, ["ok"]);
   } finally {
     db.close();
     rmSync(directory, { recursive: true });

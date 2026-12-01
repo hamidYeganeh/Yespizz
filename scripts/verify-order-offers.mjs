@@ -505,6 +505,7 @@ try {
   await assert.rejects(settleDelivery(payable), { status: 409 });
   writeRecord("beta", "stripe-connect", "account", { accountId: "acct_local", ready: true });
   let transfers = 0;
+  let transferAttempts = 0;
   const refundOperations = [];
   globalThis.fetch = async (input, options) => {
     const url = new URL(input);
@@ -532,13 +533,16 @@ try {
     assert.equal(params.get("amount"), "1530");
     assert.equal(params.get("destination"), "acct_local");
     assert.equal(params.get("source_transaction"), "ch_local");
+    if (++transferAttempts === 1) return Response.json({ error: { message: "Temporary outage" } }, { status: 503 });
     transfers++;
     return Response.json({ id: "tr_local" });
   };
   try {
+    await assert.rejects(settleDelivery(payable));
     await settleDelivery(payable);
     await settleDelivery(payable);
     assert.equal(transfers, 1);
+    assert.equal(transferAttempts, 2);
     await assert.rejects(refundPayment(payable));
     const retryable = withCommerce(db => findOrder(db, "stock"));
     assert.equal(retryable.paymentStatus, "refund_failed");

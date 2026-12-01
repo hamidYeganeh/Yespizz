@@ -151,7 +151,9 @@ if (process.argv.includes("--sessions") || orderCheck || streamCheck) {
   if (streamCheck && restaurant.status === "fulfilled") {
     try {
       await verifyStream(restaurant.value);
-      console.log("PASS Restaurant order stream delivered an initial snapshot and heartbeat.");
+      await verifyRestaurantPolling(restaurant.value);
+      await verifyStream(restaurant.value);
+      console.log("PASS Restaurant stream delivered snapshots and heartbeats before and after reconnect, and polling returned orders between connections.");
     } catch (error) {
       console.error("FAIL Restaurant order stream. " + error.message);
       process.exitCode = 1;
@@ -176,6 +178,10 @@ async function verifyStream({ base, prefix, cookie }) {
   if (!response.ok || !response.headers.get("content-type")?.startsWith("text/event-stream") || !response.body) {
     await response.body?.cancel();
     throw new Error(`Expected an event stream (HTTP ${response.status}).`);
+  }
+  if (!isCurrentUncachedResponse(response)) {
+    await response.body.cancel();
+    throw new Error("Expected an uncached stream from the current release.");
   }
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
@@ -202,6 +208,22 @@ async function verifyStream({ base, prefix, cookie }) {
   } finally {
     await reader.cancel().catch(() => {});
   }
+}
+
+function isCurrentUncachedResponse(response) {
+  return (!expectedRelease || response.headers.get("x-yespizz-release") === expectedRelease) &&
+    response.headers.get("cache-control")?.split(",").some(value => value.trim().toLowerCase() === "no-store");
+}
+
+async function verifyRestaurantPolling({ base, prefix, cookie }) {
+  const response = await fetch(new URL(prefix + "/orders", base), {
+    redirect: "error", headers: { Cookie: cookie }, signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok || !isCurrentUncachedResponse(response)) {
+    await response.body?.cancel();
+    throw new Error(`Expected uncached restaurant orders from the current release (HTTP ${response.status}).`);
+  }
+  if (!Array.isArray(await response.json())) throw new Error("Polling must return a restaurant order list.");
 }
 
 async function verifyStripeCheckout(reference, total, unpaid) {

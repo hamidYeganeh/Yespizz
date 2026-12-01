@@ -50,7 +50,15 @@ async function handle(request: Request, path: string[]) {
   const method = request.method;
   const url = new URL(request.url);
   if (rest.length) throw new CommerceError(404, "Endpoint not found.");
-  if (collection === "webhooks" && id === "stripe" && !action && method === "POST") return stripeWebhook(request);
+  if (collection === "webhooks" && id === "stripe" && !action && method === "POST") {
+    try {
+      return await stripeWebhook(request);
+    } catch (error) {
+      const status = error instanceof CommerceError ? error.status : 500;
+      if (status >= 500) console.error(JSON.stringify({ event: "stripe_webhook_processing_failed", status }));
+      throw error;
+    }
+  }
   if (collection === "health" && !id && method === "GET") {
     const release = process.env.YESPIZZ_RUNNING_RELEASE ?? null;
     withCommerce(() => undefined);
