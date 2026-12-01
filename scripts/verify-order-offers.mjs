@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { createHmac, generateKeyPairSync } from "node:crypto";
+import { createHmac, generateKeyPairSync, verify } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { registerHooks } from "node:module";
+import http2 from "node:http2";
+import { registerHooks, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -588,6 +590,58 @@ try {
     assert.equal(tokenRequests, 1);
   } finally {
     globalThis.fetch = originalFetch;
+  }
+  delete process.env.FCM_PRIVATE_KEY;
+  writeRecord("customer:test", "devices", "pilot-ios", { platform: "ios", token: "local-apple-device" });
+  const appleKeys = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  Object.assign(process.env, {
+    APNS_PRIVATE_KEY: appleKeys.privateKey.export({ type: "pkcs8", format: "pem" }),
+    APNS_TEAM_ID: "FIXTURE123", APNS_KEY_ID: "FIXTURE456", APNS_TOPIC: "com.yespiz.application", APNS_PRODUCTION: "0",
+  });
+  const appleRequests = [];
+  const originalConnect = http2.connect;
+  http2.connect = host => {
+    const client = new EventEmitter();
+    client.close = client.destroy = () => {};
+    client.request = headers => {
+      const stream = new EventEmitter();
+      stream.resume = () => {};
+      stream.end = body => {
+        appleRequests.push({ host, headers, body: JSON.parse(body) });
+        stream.emit("response", { ":status": appleRequests.length === 1 ? 503 : 200 });
+        stream.emit("end");
+      };
+      return stream;
+    };
+    return client;
+  };
+  syncBuiltinESMExports();
+  try {
+    await sendOrderPush(delivered, "delivered");
+    await sendOrderPush(delivered, "delivered");
+    await sendOrderPush(delivered, "delivered");
+    process.env.APNS_PRODUCTION = "1";
+    await sendOrderPush(delivered, "out_for_delivery");
+    assert.deepEqual(appleRequests.map(request => request.host), [
+      "https://api.sandbox.push.apple.com", "https://api.sandbox.push.apple.com", "https://api.push.apple.com",
+    ]);
+    for (const { headers, body } of appleRequests) {
+      assert.equal(headers[":method"], "POST");
+      assert.equal(headers[":path"], "/3/device/local-apple-device");
+      assert.equal(headers["apns-topic"], "com.yespiz.application");
+      assert.equal(headers["apns-push-type"], "alert");
+      assert.equal(body.reference, delivered.reference);
+      assert.equal(body.aps.alert.title, "Yespizz");
+      const [header, claims, signature] = headers.authorization.replace(/^bearer /, "").split(".");
+      assert.deepEqual(JSON.parse(Buffer.from(header, "base64url")), { alg: "ES256", kid: "FIXTURE456" });
+      assert.equal(JSON.parse(Buffer.from(claims, "base64url")).iss, "FIXTURE123");
+      assert.ok(verify("sha256", Buffer.from(`${header}.${claims}`),
+        { key: appleKeys.publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(signature, "base64url")));
+    }
+  } finally {
+    http2.connect = originalConnect;
+    syncBuiltinESMExports();
+    delete process.env.APNS_PRIVATE_KEY;
   }
   for (const name of ["ADMIN", "AUTH"]) {
     const path = join(directory, name.toLowerCase() + ".sqlite");

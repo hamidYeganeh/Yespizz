@@ -57,6 +57,7 @@ jobs:
       - run: npm run test -w api
       - run: npm run test:e2e -w api
       - run: node --experimental-transform-types scripts/verify-order-offers.mjs
+      - run: node --experimental-transform-types scripts/test-live-mail.mjs --fixture
       - name: Rehearse SQLite backup and recovery
         run: node scripts/verify-sqlite-recovery.mjs
       - name: Rehearse release selection and rollback

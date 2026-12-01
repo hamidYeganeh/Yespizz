@@ -15,6 +15,21 @@ case "$build_number" in ''|0*|*[!0-9]*) echo 'Use a positive integer build numbe
 if [ ! -r "$options" ]; then echo 'ExportOptions.plist is unreadable.' >&2; exit 66; fi
 command -v xcodebuild >/dev/null
 : "${YESPIZZ_IOS_TEAM_ID:?Set the Apple Developer team ID for this archive}"
+if ! printf '%s\n' "$YESPIZZ_IOS_TEAM_ID" | grep -Eq '^[A-Z0-9]{10}$'; then
+  echo 'Use the 10-character Apple Developer team ID.' >&2
+  exit 64
+fi
+
+check_app_identity() {
+  test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Info.plist")" = com.yespiz.application
+  codesign --verify --deep --strict "$1"
+  signature=$(codesign -d --verbose=4 "$1" 2>&1)
+  signing_team=$(printf '%s\n' "$signature" | sed -n 's/^TeamIdentifier=//p')
+  if [ "$signing_team" != "$YESPIZZ_IOS_TEAM_ID" ]; then
+    echo 'The app signature does not match the configured Apple Developer team.' >&2
+    exit 78
+  fi
+}
 
 cd "$(dirname "$0")/.."
 node scripts/native-origin.mjs
@@ -27,7 +42,7 @@ xcodebuild -project apps/application/ios/App/App.xcodeproj -scheme App -configur
 bundle="$archive/Products/Applications/App.app"
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$bundle/Info.plist")" = "$build_number"
 node scripts/check-native-package.mjs < "$bundle/capacitor.config.json"
-codesign --verify --deep --strict "$bundle"
+check_app_identity "$bundle"
 xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$options" -exportPath "$output/export"
 
 set -- "$output/export/"*.ipa
@@ -43,7 +58,7 @@ if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
   echo 'Expected one application in the exported iOS package.' >&2
   exit 78
 fi
-codesign --verify --deep --strict "$1"
+check_app_identity "$1"
 codesign -d --entitlements - "$1" > "$scratch/entitlements.plist"
 if [ "$(/usr/libexec/PlistBuddy -c 'Print :aps-environment' "$scratch/entitlements.plist")" != production ]; then
   echo 'The exported app must use the production APNs entitlement for TestFlight.' >&2

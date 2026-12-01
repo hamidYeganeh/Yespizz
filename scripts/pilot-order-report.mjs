@@ -41,6 +41,14 @@ try {
       count(CASE WHEN stage='delivered' AND originalDeliveryTarget IS NOT NULL AND completed IS NOT NULL THEN 1 END) AS deliveriesWithTarget,
       count(CASE WHEN stage='delivered' AND julianday(completed)<=originalDeliveryTarget THEN 1 END) AS deliveredByOriginalTarget,
       count(CASE WHEN payment IN ('refund_pending','refund_failed') THEN 1 END) AS refundsNeedingAttention,
+      count(CASE WHEN stage='delivered' AND payment='paid' AND json_extract(data,'$.currency')='eur'
+        AND json_type(data,'$.total')='integer' THEN 1 END) AS paidDeliveredRevenueSamples,
+      coalesce(sum(CASE WHEN stage='delivered' AND payment='paid' AND json_extract(data,'$.currency')='eur'
+        AND json_type(data,'$.total')='integer' THEN json_extract(data,'$.total') END),0) AS paidDeliveredGrossCents,
+      count(CASE WHEN stage='delivered' AND payment='paid' AND json_extract(data,'$.currency')='eur'
+        AND json_type(data,'$.total')='integer' AND json_type(data,'$.tax')='integer' THEN 1 END) AS paidDeliveredTaxSamples,
+      coalesce(sum(CASE WHEN stage='delivered' AND payment='paid' AND json_extract(data,'$.currency')='eur'
+        AND json_type(data,'$.total')='integer' AND json_type(data,'$.tax')='integer' THEN json_extract(data,'$.tax') END),0) AS paidDeliveredKnownTaxCents,
       count(CASE WHEN accepted >= received THEN 1 END) AS acceptanceTimingSamples,
       round(avg(CASE WHEN accepted >= received
         THEN (julianday(accepted)-julianday(received))*1440 END),2) AS meanMinutesToAccept
@@ -51,6 +59,8 @@ try {
     paymentConfirmationRate: counts.created ? counts.paymentConfirmed / counts.created : null,
     paymentCompletionRate: counts.paymentStarted ? counts.paymentConfirmed / counts.paymentStarted : null,
     deliveryByOriginalTargetRate: counts.deliveriesWithTarget ? counts.deliveredByOriginalTarget / counts.deliveriesWithTarget : null,
+    paidDeliveredNetCents: counts.paidDeliveredRevenueSamples && counts.paidDeliveredTaxSamples === counts.paidDeliveredRevenueSamples
+      ? counts.paidDeliveredGrossCents - counts.paidDeliveredKnownTaxCents : null,
   }, null, 2));
 } finally {
   db.close();
