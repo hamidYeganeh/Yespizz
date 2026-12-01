@@ -142,6 +142,19 @@ const orderGerman: Record<string, string> = {
   "Choose next status": "Nächsten Status auswählen",
   "Base item allergens": "Allergene des Grundprodukts",
   "Allergen information unavailable": "Keine Allergenangaben verfügbar",
+  "Menu availability": "Verfügbarkeit der Speisekarte",
+  "Sold out": "Ausverkauft",
+  "Available": "Verfügbar",
+  "Make available": "Verfügbar machen",
+  "Mark sold out": "Als ausverkauft markieren",
+  "Shared menu details": "Gemeinsame Speisekarte bearbeiten",
+  "Product name": "Produktname",
+  "Product image path": "Pfad zum Produktbild",
+  "Use the path of an image shipped with the customer app, such as /menu/american.webp.": "Verwende den Pfad eines Bildes aus der Kunden-App, zum Beispiel /menu/american.webp.",
+  "Gross price (€)": "Bruttopreis (€)",
+  "Included VAT rate (%)": "Enthaltener USt.-Satz (%)",
+  "Verified allergens (one per line)": "Geprüfte Allergene (eines pro Zeile)",
+  "Save menu details": "Speisekarte speichern",
   "Orders paused": "Bestellannahme pausiert",
   "Pause orders": "Bestellannahme pausieren",
   "Resume orders": "Bestellannahme fortsetzen",
@@ -531,7 +544,7 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
     <main className="dispatch commerce-main">
     <header className="commerce-heading"><div><small>{role === "business" ? "Restaurant workspace" : "Administration"}</small>
       <h1>{tab === "orders" ? orderText("Order overview") : label(tab)}</h1></div>
-      {(tab === "orders" || tab === "restaurant") && <select aria-label="Language / Sprache" value={orderLanguage} onChange={event => {
+      {(tab === "orders" || tab === "restaurant" || (tab === "records" && collection === "menu-items")) && <select aria-label="Language / Sprache" value={orderLanguage} onChange={event => {
         const language = event.target.value === "de" ? "de" : "en";
         localStorage.setItem("yespizz-staff-language", language);
         setOrderLanguage(language);
@@ -711,15 +724,15 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
       {role === "admin" && <label>Restaurant <select value={venue} onChange={event => { setVenue(event.target.value); setEditor(""); }}><option value="">Global</option>{venues.map(shop => <option key={shop.owner} value={shop.owner}>{shop.name}</option>)}</select></label>}
       <label>Records <select value={collection} onChange={event => { chooseCollection(event.target.value); setEditId(""); setEditor(""); }}>{collections.filter(value => role === "admin" || value !== "team").map(value => <option key={value} value={value}>{label(value)}</option>)}</select></label>
       {collection === "reviews" ? <ul className="commerce-list">{rows.filter(row => typeof row.text === "string").map(row => <li key={row.id}><div><strong>{String(row.rating)}/5</strong><p>{String(row.text)}</p><small>{row.published ? "Published" : "Awaiting approval"}</small></div><Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void run(async () => { await api(`${collection}/${encodeURIComponent(row.id)}${suffix}`, "PATCH", { published: !row.published }); await loadRows(); })}>{row.published ? "Unpublish" : "Publish review"}</Button></li>)}</ul> : <ul>{rows.map(row => <li key={row.id}><Button size="sm" variant="secondary" onPress={() => { setEditId(row.id); setEditor(JSON.stringify(row, null, 2)); }}>{String(row.name || row.id)}</Button></li>)}</ul>}
-      {collection === "menu-items" && rows.length > 0 && <ul className="commerce-list" aria-label="Menu availability">
+      {collection === "menu-items" && rows.length > 0 && <ul className="commerce-list" lang={orderLanguage === "de" ? "de-AT" : "en"} aria-label={orderText("Menu availability")}>
         {rows.map(row => <li key={row.id}>
-          <span>{String(row.name || row.id)} · {row.available === false ? "Sold out" : "Available"}</span>
+          <span>{String(row.name || row.id)} · {orderText(row.available === false ? "Sold out" : "Available")}</span>
           <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void run(async () => {
             await api(`menu-items/${encodeURIComponent(row.id)}${suffix}`, "PATCH", { available: row.available === false });
             await loadRows();
-          })}>{row.available === false ? "Make available" : "Mark sold out"}</Button>
+          })}>{orderText(row.available === false ? "Make available" : "Mark sold out")}</Button>
           {role === "admin" && !venue && <details>
-            <summary>Shared menu details</summary>
+            <summary>{orderText("Shared menu details")}</summary>
             <form key={JSON.stringify([row.name, row.image, row.price, row.taxRate, row.allergens])} onSubmit={event => {
               event.preventDefault();
               const fields = new FormData(event.currentTarget);
@@ -736,18 +749,18 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
                 await loadRows();
               });
             }}>
-              <label>Product name<Input name="name" maxLength={120} required defaultValue={String(row.name ?? row.id)} /></label>
-              <label>Product image path<Input name="image" maxLength={300} defaultValue={typeof row.image === "string" ? row.image : ""}
+              <label>{orderText("Product name")}<Input name="name" maxLength={120} required defaultValue={String(row.name ?? row.id)} /></label>
+              <label>{orderText("Product image path")}<Input name="image" maxLength={300} defaultValue={typeof row.image === "string" ? row.image : ""}
                 aria-describedby={`product-image-help-${row.id}`} /></label>
-              <small id={`product-image-help-${row.id}`}>Use the path of an image shipped with the customer app, such as /menu/american.webp.</small>
-              <label>Gross price (€)<Input name="price" type="number" min=".01" max={1000} step=".01" required
+              <small id={`product-image-help-${row.id}`}>{orderText("Use the path of an image shipped with the customer app, such as /menu/american.webp.")}</small>
+              <label>{orderText("Gross price (€)")}<Input name="price" type="number" min=".01" max={1000} step=".01" required
                 defaultValue={typeof row.price === "number" ? String(row.price / 100) : ""}/></label>
-              <label>Included VAT rate (%)<Input name="taxRate" type="number" min={0} max={100} step=".01"
+              <label>{orderText("Included VAT rate (%)")}<Input name="taxRate" type="number" min={0} max={100} step=".01"
                 defaultValue={typeof row.taxRate === "number" ? String(row.taxRate / 100) : ""}/></label>
-              <label>Verified allergens for {String(row.name || row.id)} (one per line)
+              <label>{orderText("Verified allergens (one per line)")} · {String(row.name || row.id)}
                 <TextArea name="allergens" rows={3} defaultValue={Array.isArray(row.allergens) ? row.allergens.join("\n") : ""}/>
               </label>
-              <Button size="sm" variant="secondary" type="submit" isDisabled={busy}>Save menu details</Button>
+              <Button size="sm" variant="secondary" type="submit" isDisabled={busy}>{orderText("Save menu details")}</Button>
             </form>
           </details>}
         </li>)}

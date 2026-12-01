@@ -104,8 +104,8 @@ await assert.rejects(customer(application + "/orders", "POST", { ...orderInput, 
 assert.ok(!(await customer(application + "/orders")).some(order => order.reference === reference),
   "A stale total must not create an order");
 const attempts = await Promise.all([
-  customer(application + "/orders", "POST", orderInput),
-  customer(application + "/orders", "POST", orderInput),
+  customer(application + "/orders", "POST", { ...orderInput, expectedQuote: quote.revision }),
+  customer(application + "/orders", "POST", { ...orderInput, expectedQuote: quote.revision }),
 ]);
 assert.ok(attempts.every(order => order.reference === reference && order.total === quote.total));
 assert.equal((await customer(application + "/orders")).filter(order => order.reference === reference).length, 1);
@@ -285,12 +285,25 @@ try {
   const customQuote = await customer(application + "/checkout/quote", "POST", customBasket);
   const customReference = "FIT" + randomUUID();
   const customOrder = await customer(application + "/orders", "POST", {
-    ...orderInput, ...customBasket, reference: customReference, expectedTotal: customQuote.total,
+    ...orderInput, ...customBasket, reference: customReference, expectedTotal: customQuote.total, expectedQuote: customQuote.revision,
   });
   assert.deepEqual(customOrder.lines.map(line => [line.size ?? null, line.unitPrice, line.baseAllergens]), [
     [null, updatedPrice, ["Test allergen"]], ["large", updatedPrice + 400, ["Test allergen"]],
   ]);
   await admin(sharedItemPath, "PATCH", { allergens: ["Updated test allergen"] });
+  const refreshedQuote = await customer(application + "/checkout/quote", "POST", customBasket);
+  assert.equal(refreshedQuote.total, customQuote.total);
+  assert.notEqual(refreshedQuote.revision, customQuote.revision);
+  const revisedReference = "FIT" + randomUUID();
+  const revisedInput = { ...orderInput, ...customBasket, reference: revisedReference, expectedTotal: customQuote.total };
+  await assert.rejects(customer(application + "/orders", "POST", { ...revisedInput, expectedQuote: customQuote.revision }),
+    { status: 409, code: "CHECKOUT_QUOTE_CHANGED" });
+  assert.ok(!(await customer(application + "/orders")).some(order => order.reference === revisedReference));
+  const revisedOrder = await customer(application + "/orders", "POST", { ...revisedInput, expectedQuote: refreshedQuote.revision });
+  assert.deepEqual(revisedOrder.lines, refreshedQuote.lines);
+  assert.deepEqual(refreshedQuote.lines.map(line => line.baseAllergens), [
+    ["Updated test allergen"], ["Updated test allergen"],
+  ]);
   assert.deepEqual((await customer(application + `/orders/${customReference}/tracking`)).lines, customOrder.lines);
   assert.deepEqual((await admin(`/api/v1/admin/orders/${customReference}`)).lines, customOrder.lines);
   await customer(application + `/orders/${customReference}/payment`, "POST", {});

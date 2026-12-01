@@ -51,8 +51,8 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { commerceApi, CommerceRequestError } from "@/lib/commerce-client";
 import { useCartSync } from "./use-cart-sync";
 
-type CheckoutQuote = { total: number; subtotal: number; discount: number; deliveryFee: number; tax?: number; etaMinutes: number;
-  lines: { id: string; name: string; quantity: number; unitPrice: number; size?: string; toppings: string[]; removed: string[] }[] };
+type CheckoutQuote = { total: number; subtotal: number; discount: number; deliveryFee: number; tax?: number; etaMinutes: number; revision: string;
+  lines: { id: string; name: string; quantity: number; unitPrice: number; size?: string; toppings: string[]; removed: string[]; baseAllergens?: string[] }[] };
 
 type Screen = "items" | "delivery" | "address" | "payment" | "done";
 type Receipt = {
@@ -452,7 +452,7 @@ export function PaymentFlow() {
         if (!contact.name.trim() || !/^\S+@\S+\.\S+$/.test(contact.email.trim()) || contact.phone.trim().length < 5) {
           throw new Error(german ? "Bitte Name, E-Mail und Telefonnummer eingeben." : "Enter your name, email and phone number.");
         }
-        const identity = JSON.stringify([quoteKey, contact, currentQuote.total]);
+        const identity = JSON.stringify([quoteKey, contact, currentQuote.total, currentQuote.revision]);
         const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity));
         const key = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
         if (requestRef.current.key !== key) {
@@ -462,13 +462,18 @@ export function PaymentFlow() {
         }
         const { reference } = requestRef.current;
         try {
-          await commerceApi("orders", "POST", { ...orderInput, ...contact, reference, expectedTotal: currentQuote.total }, AbortSignal.timeout(15_000));
+          await commerceApi("orders", "POST", { ...orderInput, ...contact, reference, expectedTotal: currentQuote.total, expectedQuote: currentQuote.revision }, AbortSignal.timeout(15_000));
         }
         catch (failure) {
           if (failure instanceof CommerceRequestError && failure.code === "CHECKOUT_TOTAL_CHANGED") {
             setConfirmedQuote(null);
             throw new Error(german ? "Der Gesamtbetrag hat sich geändert. Prüfe den neuen Preis vor der Zahlung." :
               "The total changed. Review the new price before paying.");
+          }
+          if (failure instanceof CommerceRequestError && failure.code === "CHECKOUT_QUOTE_CHANGED") {
+            setConfirmedQuote(null);
+            throw new Error(german ? "Details deiner Bestellung haben sich geändert. Prüfe sie vor der Zahlung."
+              : "Your order details changed. Review them again before paying.");
           }
           if (!(failure instanceof CommerceRequestError) || failure.status >= 500) {
             throw new Error(german ? "Die Bestellung konnte nicht bestätigt werden. Versuche es erneut, um dieselbe Bestellung fortzusetzen." :
@@ -807,6 +812,7 @@ export function PaymentFlow() {
                       {(line.size || line.toppings.length > 0 || line.removed.length > 0) && <p>
                         {[line.size, ...line.toppings.map(item => `+${item}`), ...line.removed.map(item => `−${item}`)].filter(Boolean).join(" · ")}
                       </p>}
+                      {basketAllergens(line.baseAllergens, line.toppings.length > 0 || line.removed.length > 0)}
                     </li>)}</ul>
                     <dl>
                       <dt>{german ? "Zwischensumme" : "Subtotal"}</dt><dd>{currency.format(currentQuote.subtotal / 100)}</dd>

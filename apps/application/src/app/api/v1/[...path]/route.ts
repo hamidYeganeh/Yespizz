@@ -18,6 +18,8 @@ type Context = { params: Promise<{ path: string[] }> };
 const guestCookie = "yespizz-guest";
 const single = new Set(["cart", "preferences"]);
 const accountCollections = new Set([...single, "addresses", "devices", "notifications", "favorites"]);
+const quoteRevision = (value: ReturnType<typeof quote>) =>
+  createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 async function customer(request: Request, createGuest = false) {
   const jar = await cookies();
@@ -102,7 +104,10 @@ async function handle(request: Request, path: string[]) {
     const address = parse(addressSchema, body.address);
     return delivery(inputText(body.owner, 100, true), address.postalCode, inputText(body.scheduledAt, 50));
   }
-  if (collection === "checkout" && id === "quote" && !action && method === "POST") return quote(parse(quoteSchema, await jsonBody(request)));
+  if (collection === "checkout" && id === "quote" && !action && method === "POST") {
+    const price = quote(parse(quoteSchema, await jsonBody(request)));
+    return { ...price, revision: quoteRevision(price) };
+  }
   if (collection === "orders") {
     const { shopper, guest } = await customer(request);
     if (!id && method === "GET") return shopper || guest ? customerOrders(shopper, guest).map(publicOrder) : [];
@@ -122,6 +127,9 @@ async function handle(request: Request, path: string[]) {
       input.owner = "yespizz";
       const { price, eligible } = quoteWithOffers(input);
       if (price.total !== input.expectedTotal) throw new CommerceError(409, "The total changed. Review the new price before paying.", "CHECKOUT_TOTAL_CHANGED");
+      if (input.expectedQuote && input.expectedQuote !== quoteRevision(price)) {
+        throw new CommerceError(409, "The order details changed. Review the updated order before paying.", "CHECKOUT_QUOTE_CHANGED");
+      }
       return withCommerce(db => {
         const existing = findOrder(db, input.reference);
         if (existing) return verify(existing);

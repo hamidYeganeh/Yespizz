@@ -21,6 +21,7 @@ export const quoteSchema = z.object({
 });
 export const orderSchema = quoteSchema.extend({ reference: z.string().regex(/^FIT[0-9a-f-]{36}$/i), name: text(100),
   email: z.email().max(254), phone: z.string().trim().min(5).max(50), expectedTotal: z.number().int().positive(),
+  expectedQuote: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 });
 
 const settingsSchema = z.object({ accepting: z.boolean().default(false), minimum: z.number().int().min(0).default(0),
