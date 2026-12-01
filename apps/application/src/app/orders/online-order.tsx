@@ -13,6 +13,7 @@ import { useFormatter, useLocale } from "next-intl";
 import { signInHref } from "@/lib/sign-in-return";
 import { commerceApi, CommerceRequestError } from "@/lib/commerce-client";
 import { configuredBasketKey } from "../payment/cart";
+import { OpenPaymentApp } from "../payment/open-payment-app";
 
 export type OnlineOrderData = {
   reference: string; date: string; stage: string; paymentStatus: string; total: number;
@@ -184,6 +185,7 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
     <header><BackLink href="/orders" aria-label={german ? "Bestellungen" : "Orders"}><ChevronLeft/></BackLink><h1>{german ? "Bestelldetails" : "Order details"}</h1></header>
     <Card className="checkout-card">
       <Card.Content>
+        {returnedFromPayment && <OpenPaymentApp reference={reference} outcome="return" german={german} />}
 
         {error && <div>
           <p role="alert">{error === "unavailable"

@@ -92,6 +92,7 @@ const attempts = await Promise.all([
 ]);
 assert.ok(attempts.every(order => order.reference === reference && order.total === quote.total));
 assert.equal((await customer(application + "/orders")).filter(order => order.reference === reference).length, 1);
+assert.equal((await customer(application + orderPath + "/payment-status", "POST", {})).paymentStatus, "pending");
 await customer(application + orderPath + "/payment", "POST", {});
 const paid = await customer(application + orderPath + "/tracking");
 assert.equal(paid.paymentStatus, "paid");
@@ -100,6 +101,7 @@ assert.deepEqual(await customer(application + orderPath + "/payment", "POST", {}
 const paidAgain = await customer(application + orderPath + "/tracking");
 assert.deepEqual(paidAgain.events, paid.events);
 assert.equal(paidAgain.total, quote.total);
+assert.deepEqual((await customer(application + orderPath + "/payment-status", "POST", {})).events, paid.events);
 const receipt = await customer(application + orderPath + "/receipt");
 assert.equal(receipt.reference, reference);
 assert.equal(receipt.total, quote.total);
@@ -107,6 +109,7 @@ assert.equal(receipt.total, quote.total);
 const anonymous = client("application");
 const otherCustomer = client("application");
 await login(otherCustomer, application, config.otherCustomerEmail);
+await assert.rejects(otherCustomer(application + orderPath + "/payment-status", "POST", {}), { status: 404 });
 for (const endpoint of ["/tracking", "/receipt"]) {
   await assert.rejects(anonymous(application + orderPath + endpoint), /HTTP 404/);
   await assert.rejects(otherCustomer(application + orderPath + endpoint), /HTTP 404/);

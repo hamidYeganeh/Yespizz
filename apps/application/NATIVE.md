@@ -10,6 +10,8 @@ For connected staging APKs, set `CAPACITOR_SERVER_URL` to the corresponding publ
 
 For customer Android push, place the Firebase client configuration for `com.yespiz.application` at `android/app/google-services.json` before building. In GitHub Actions, set the `GOOGLE_SERVICES_JSON_BASE64` secret and select `android_push` when starting the workflow. Configure the matching FCM project on the staging server and verify receipt on a device.
 
+On both mobile platforms, complete or cancel Stripe Checkout and select **Open in the Yespizz app** on the HTTPS return page. Verify that the installed app opens the same order with its existing session. Run both cases with the app in the background and with it closed. If testing without the app installed, continue using the web page.
+
 For local emulator testing, start the application on port 7031 and run in PowerShell:
 
 ```powershell

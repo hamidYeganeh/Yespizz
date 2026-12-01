@@ -1,4 +1,5 @@
 "use client";
+import { OpenPaymentApp } from "./open-payment-app";
 
 import { signInHref } from "@/lib/sign-in-return";
 
@@ -505,6 +506,7 @@ export function PaymentFlow() {
       <main className="checkout">
         {error && <p role="alert">{error}</p>}
         {resume && <Card className="checkout-card">
+          {returnedWithoutPayment && <OpenPaymentApp reference={resume} outcome="cancelled" german={german} />}
           {returnedWithoutPayment && <p role="status">{german
             ? "Du hast die Zahlungsseite verlassen. Prüfe den Bestellstatus oder setze die Zahlung fort."
             : "You left the payment page. Check your order status or resume payment."}</p>}

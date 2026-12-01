@@ -1,6 +1,7 @@
 package com.yespiz.application;
 
 import android.net.Uri;
+import android.content.Intent;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
@@ -39,5 +40,32 @@ public class MainActivity extends BridgeActivity {
                 return super.shouldInterceptRequest(view, request);
             }
         });
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        openPaymentReturn(intent);
+    }
+
+    private void openPaymentReturn(Intent intent) {
+        if (bridge == null || bridge.getServerUrl() == null || intent == null) return;
+        Uri link = intent.getData();
+        if (link == null || !getPackageName().equals(link.getScheme())
+            || !"payment".equals(link.getHost()) || !"/return".equals(link.getPath())) return;
+        String reference = link.getQueryParameter("reference");
+        if (reference == null || !reference.matches("(?i)FIT[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")) return;
+        String outcome = link.getQueryParameter("outcome");
+        Uri server = Uri.parse(bridge.getAppUrl());
+        if (!"https".equals(server.getScheme())) return;
+        Uri.Builder destination = server.buildUpon().clearQuery().fragment(null);
+        if ("return".equals(outcome)) {
+            destination.path("/orders/" + reference).appendQueryParameter("payment", "return");
+        } else if ("cancelled".equals(outcome)) {
+            destination.path("/payment").appendQueryParameter("resume", reference).appendQueryParameter("payment", "cancelled");
+        } else {
+            return;
+        }
+        bridge.getWebView().loadUrl(destination.build().toString());
     }
 }

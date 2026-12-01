@@ -50,4 +50,5 @@ if [ "$(/usr/libexec/PlistBuddy -c 'Print :aps-environment' "$scratch/entitlemen
   exit 78
 fi
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$1/Info.plist")" = "$build_number"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' "$1/Info.plist")" = com.yespiz.application
 node scripts/check-native-package.mjs < "$1/capacitor.config.json"

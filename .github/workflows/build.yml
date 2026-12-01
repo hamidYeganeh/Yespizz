@@ -161,6 +161,7 @@ jobs:
           xcodebuild -project apps/application/ios/App/App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$derived_data" CURRENT_PROJECT_VERSION="$IOS_BUILD_NUMBER" CODE_SIGNING_ALLOWED=NO build
           bundle="$derived_data/Build/Products/Release-iphoneos/App.app"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$bundle/Info.plist")" = "$IOS_BUILD_NUMBER"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' "$bundle/Info.plist")" = com.yespiz.application
           node scripts/check-native-package.mjs < "$bundle/capacitor.config.json"
 
   android-build:
@@ -218,6 +219,14 @@ jobs:
       - name: Verify the origin embedded in the APK
         working-directory: apps/${{ matrix.app }}/android
         run: unzip -p app/build/outputs/apk/debug/app-debug.apk assets/capacitor.config.json | node ../../../scripts/check-native-package.mjs
+      - name: Verify the customer payment return route
+        if: matrix.app == 'application'
+        working-directory: apps/application/android
+        run: |
+          manifest="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump xmltree app/build/outputs/apk/debug/app-debug.apk AndroidManifest.xml)"
+          grep -E 'android:scheme\([^)]*\)="com\.yespiz\.application"' <<< "$manifest"
+          grep -E 'android:host\([^)]*\)="payment"' <<< "$manifest"
+          grep -E 'android:path\([^)]*\)="/return"' <<< "$manifest"
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch'
         with:
