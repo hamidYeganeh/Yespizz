@@ -7,8 +7,8 @@ export function withSignInReturn(path: string, destination: string) {
     new URLSearchParams({ next: destination }) : path;
 }
 
-export function signInReturn() {
-  const next = new URLSearchParams(window.location.search).get("next") ?? "";
-  return /^\/(?:payment|menu(?:\/[\w-]+)?|profile\/(?:account|address|payment|security|favorites|invite))?(?:\?[^#\\\r\n]*)?$/.test(next)
+export function signInReturn(search = window.location.search) {
+  const next = new URLSearchParams(search).get("next") ?? "";
+  return /^\/(?:payment|menu(?:\/[\w-]+)?|orders(?:\/FIT[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?:\/cancel)?)?|profile\/(?:account|address|payment|security|favorites|invite))?(?:\?[^#\\\r\n]*)?$/i.test(next)
     ? next : "";
 }

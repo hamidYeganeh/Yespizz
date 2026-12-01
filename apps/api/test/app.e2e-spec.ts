@@ -37,6 +37,21 @@ describe('AppController (e2e)', () => {
     }
   });
 
+  it('reports only configured sign-in providers without exposing credentials', async () => {
+    vi.stubEnv('APPLE_CLIENT_ID', 'fixture-apple');
+    vi.stubEnv('APPLE_CLIENT_SECRET', '');
+    vi.stubEnv('GOOGLE_CLIENT_ID', 'fixture-google');
+    vi.stubEnv('GOOGLE_CLIENT_SECRET', 'fixture-secret');
+    try {
+      await request(app.getHttpServer())
+        .get('/api/v1/auth/providers')
+        .expect('Cache-Control', 'no-store')
+        .expect(200, { apple: false, google: true });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   afterEach(async () => {
     await app.close();
   });

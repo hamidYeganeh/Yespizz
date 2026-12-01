@@ -285,13 +285,24 @@ export function PaymentFlow() {
   const currentQuote = confirmedQuote?.key === quoteKey ? confirmedQuote.price : null;
   useEffect(() => {
     if (!online) return;
-    const params = new URLSearchParams(location.search);
+    const controller = new AbortController();
+    const url = new URL(window.location.href);
+    const params = url.searchParams;
     const reference = params.get("resume") ?? "";
     setResume(/^FIT[0-9a-f-]{36}$/i.test(reference) ? reference : "");
     setReturnedWithoutPayment(params.get("payment") === "cancelled");
-    commerceApi<typeof contact & { contactPhone?: string }>("me").then(data => {
+    commerceApi<typeof contact & { contactPhone?: string }>("me", "GET", undefined,
+      AbortSignal.any([controller.signal, AbortSignal.timeout(8000)])).then(data => {
+      if (controller.signal.aborted) return;
       setContact(previous => ({ name: previous.name || data.name || "", email: previous.email || data.email || "", phone: previous.phone || data.contactPhone || "" }));
+      if (params.get("continue") === "delivery" && !reference) {
+        setScreen(current => current === "items" ? "delivery" : current);
+        const currentUrl = new URL(window.location.href);
+        currentUrl.searchParams.delete("continue");
+        window.history.replaceState(window.history.state, "", currentUrl.pathname + currentUrl.search);
+      }
     }).catch(() => {});
+    return () => controller.abort();
   }, [online]);
   useEffect(() => {
     if (!online || !/^FIT[0-9a-f-]{36}$/i.test(resume)) return;
@@ -424,7 +435,9 @@ export function PaymentFlow() {
     if (screen === "items") {
       if (!online) { show("delivery"); return; }
       await handleOnline(async () => {
-        if (await requireCheckoutSession("/payment" + window.location.search)) show("delivery");
+        const destination = new URL(window.location.href);
+        destination.searchParams.set("continue", "delivery");
+        if (await requireCheckoutSession(destination.pathname + destination.search)) show("delivery");
       });
       return;
     }

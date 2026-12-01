@@ -5,6 +5,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { getAuth, handleCustomerAuth } from "../../../api/src/customer-auth.ts";
+import { signInReturn, withSignInReturn } from "./sign-in-return.ts";
+
+test("checkout and tracking return to the same order after sign-in", () => {
+  const reference = "FIT00000000-0000-4000-8000-000000000000";
+  const order = "/orders/" + reference;
+  for (const destination of [order + "?payment=return", order + "/cancel", "/payment?resume=" + reference, "/orders"]) {
+    const url = new URL(withSignInReturn("/auth/sign-in", destination), "https://yespizz.example");
+    assert.equal(signInReturn(url.search), destination);
+  }
+  for (const destination of ["https://external.example", "//external.example", "/orders/%2f%2fexternal.example", "/orders/../payment"]) {
+    assert.equal(signInReturn("?" + new URLSearchParams({ next: destination })), "");
+  }
+});
 
 test("customer verifies email, sets password, logs in and resets password", async (t) => {
   Object.assign(process.env, {

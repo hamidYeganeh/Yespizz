@@ -25,9 +25,9 @@ function client(name) {
       throw Object.assign(new Error(`${name} ${method} ${path} returned HTTP ${response.status}`),
         { status: response.status, code: details?.code, retryAfter: Number(response.headers.get("retry-after") ?? NaN) });
     }
-    if (path === "/api/release" || path === "/api/v1/health") {
+    if (path === "/api/release" || path === "/api/v1/health" || path === "/api/v1/auth/providers") {
       assert.match(response.headers.get("cache-control") ?? "", /(?:^|,)\s*no-store\s*(?:,|$)/i,
-        `${name} must serve the running release without caching`);
+        `${name} must serve ${path} without caching`);
     }
     for (const header of response.headers.getSetCookie()) {
       const pair = header.split(";")[0];
@@ -47,6 +47,8 @@ const business = "/api/v1/business";
 const application = "/api/v1";
 const login = (request, prefix, email) => request(prefix + "/auth/sign-in", "POST", { email, password: config.password });
 
+assert.deepEqual(await customer(application + "/auth/providers"), { apple: false, google: false });
+
 if (config.release) {
   const health = await customer(application + "/health");
   assert.equal(health.release, config.release);
@@ -65,6 +67,14 @@ assert.equal(availableDelivery.etaMinutes, 30);
 assert.equal(availableDelivery.scheduledAt, null);
 assert.deepEqual(await customer(deliveryPreview + "9999"), { unavailable: true });
 await login(customer, application, config.customerEmail);
+const addressPath = application + "/me/addresses";
+const savedAddress = await customer(addressPath, "POST", {
+  name: "Home", line: "Test 1", city: "Vienna", postalCode: "1010",
+  unit: "2", deliveryNotes: "Ring the test bell",
+});
+const returningCustomer = client("application");
+await login(returningCustomer, application, config.customerEmail);
+assert.deepEqual(await returningCustomer(addressPath), [savedAddress]);
 const cartPath = application + "/me/cart";
 const purchasedCart = { simple: { "2": 1 }, configured: [] };
 const newerCart = { simple: { "2": 2 }, configured: [] };
@@ -118,6 +128,7 @@ assert.equal(receipt.total, quote.total);
 const anonymous = client("application");
 const otherCustomer = client("application");
 await login(otherCustomer, application, config.otherCustomerEmail);
+assert.deepEqual(await otherCustomer(addressPath), []);
 await assert.rejects(otherCustomer(application + orderPath + "/payment-status", "POST", {}), { status: 404 });
 for (const endpoint of ["/tracking", "/receipt"]) {
   await assert.rejects(anonymous(application + orderPath + endpoint), /HTTP 404/);

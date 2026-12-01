@@ -1,6 +1,7 @@
 "use client";
 
 import { signInReturn, withSignInReturn } from "@/lib/sign-in-return";
+import { Capacitor } from "@capacitor/core";
 import { authRetryMessage } from "@repo/i18n/auth-retry";
 
 import { Button, Input, Label, Separator, TextField } from "@heroui/react";
@@ -100,6 +101,18 @@ export default function AuthFlow({ oauthFailed = false, initialStep = "welcome" 
   }, [oauthFailed]);
   const [busy, setBusy] = useState(false);
   const [requestError, setRequestError] = useState("");
+  const [providers, setProviders] = useState<{ apple?: boolean; google?: boolean }>({});
+  useEffect(() => {
+    if (step !== "methods" || Capacitor.isNativePlatform() || process.env.NEXT_PUBLIC_YESPIZ_OFFLINE === "1") return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]);
+    void fetch("/api/v1/auth/providers", { cache: "no-store", signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(result => {
+        if (!signal.aborted) setProviders({ apple: result?.apple === true, google: result?.google === true });
+      }).catch(() => {});
+    return () => controller.abort();
+  }, [step]);
   function move(next: Step, back = false) {
     setRequestError("");
     const paths = { email: "/auth/sign-up", signin: "/auth/sign-in", forgot: "/auth/forgot-password", password: "/auth/set-password?setup=1", methods: "/auth/methods" };
@@ -176,15 +189,16 @@ export default function AuthFlow({ oauthFailed = false, initialStep = "welcome" 
         </div>
         <div className="auth-options">
           <h1>{german ? "Bei Yespizz anmelden" : "Sign in to Yespizz"}</h1>
-          {(["Apple", "Google"] as const).map(name => <Button key={name} className="auth-provider" variant="secondary" isDisabled={busy} onPress={() => request(async () => {
+          {(["Apple", "Google"] as const).filter(name => name === "Apple" ? providers.apple : providers.google).map(name => <Button key={name} className="auth-provider" variant="secondary" isDisabled={busy} onPress={() => request(async () => {
               const result = await authClient.signIn.social({ provider: name === "Apple" ? "apple" : "google", callbackURL: signInReturn() || "/", errorCallbackURL: withSignInReturn("/auth?error=oauth", signInReturn()) });
               if (result.error) throw new Error(result.error.message || name + " sign-in could not start. Please try again later.");
             })}>
             <Image src={`/profile/${name.toLowerCase()}.png`} width={24} height={24} alt="" />{german ? `Mit ${name} fortfahren` : `Continue with ${name}`}
           </Button>)}
           
-          <div className="auth-divider">{german ? "oder" : "or"}</div>
+          {(providers.apple || providers.google) && <div className="auth-divider">{german ? "oder" : "or"}</div>}
           <Button className="auth-primary" onPress={() => move("email")}>{german ? "Mit E-Mail fortfahren" : "Continue with email"}</Button>
+          <Button variant="ghost" onPress={() => move("signin")}>{german ? "Mit Passwort anmelden" : "Sign in with a password"}</Button>
           <div role="status">{requestError && <p>{requestError}</p>}</div>
         </div>
       </section>}

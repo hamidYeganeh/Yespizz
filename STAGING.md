@@ -1,5 +1,15 @@
 # Connected staging
 
+## Pilot shift guide
+
+**Before opening.** In the restaurant console, confirm today's hours and closures, delivery area, minimum, fee, and item availability. Keep order intake paused until the shift lead confirms that checkout, the restaurant queue and courier dispatch are reachable. In dispatch, create a shift code for the assigned courier and let that courier activate it on their device. Keep passwords and shift codes out of the shared results.
+
+**During the shift.** The restaurant opens **Active orders**, accepts paid orders before their acceptance deadline, and updates preparation and pickup readiness. Dispatch opens **Ready for pickup**, finds orders marked **No courier assigned**, and assigns a courier. The courier checks the reference, destination and delivery notes, confirms pickup, and confirms delivery after handoff. The admin uses the order reference to open the timeline, receipt status and support ticket.
+
+**When an order needs attention.** For an unconfirmed payment after returning from Stripe, have the customer use **Check payment status** on the same order before retrying payment. For a paid order without acceptance, contact the restaurant and check the timeline. If no courier is available, tell the shift lead, review the promised time and contact the customer through order support. For a failed or pending refund, compare the recorded amount and payment with Stripe Test before attempting another action.
+
+**Closing the shift.** Pause incoming orders and work through open orders and support tickets. Couriers select **End shift** and verify that their deliveries and sharing controls are cleared. Record the deployed commit, app build, order references, unresolved cases and timestamps in the pilot record. The shift lead checks alerts and hands over unresolved orders before the next shift.
+
 For local HTTP regression testing, run the demo launcher with fresh databases, then run `node scripts/verify-demo-http.mjs <path-to-demo.json>` using the credentials file it prints. The runner requires loopback origins and demo payment mode.
 
 The CI command `node scripts/demo.mjs --verify --verify-built --verify-restore` also backs up the completed test run, restores it into a separate directory and checks the relationship between the customer account, paid order and resolved support ticket in the restored databases.

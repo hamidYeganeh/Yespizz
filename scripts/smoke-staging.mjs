@@ -15,6 +15,8 @@ const accounts = [
 
 const checks = [
   ["Customer home", "BETTER_AUTH_URL", "/", 200],
+  ["Customer sign-in methods", "BETTER_AUTH_URL", "/api/v1/auth/providers", 200,
+    body => typeof body?.apple === "boolean" && typeof body.google === "boolean"],
   ["Order database", "BETTER_AUTH_URL", "/api/v1/health", 200, body => body?.ok === true &&
     (!expectedRelease || (body.release === expectedRelease && body.apiRelease === body.release))],
   [setup ? "Checkout disabled before provider setup" : "Stripe Test payment configuration", "BETTER_AUTH_URL", "/api/v1/integrations/payments", 200,
@@ -53,10 +55,10 @@ async function check([name, setting, path, expected, validate, headers]) {
     await response.body?.cancel();
     throw new Error("The response did not come from the expected staging release.");
   }
-  if ((path === "/api/release" || path === "/api/v1/health") &&
+  if (["/api/release", "/api/v1/health", "/api/v1/auth/providers"].includes(path) &&
       !response.headers.get("cache-control")?.split(",").some(directive => directive.trim().toLowerCase() === "no-store")) {
     await response.body?.cancel();
-    throw new Error("The release endpoint must return Cache-Control: no-store.");
+    throw new Error("This endpoint must return Cache-Control: no-store.");
   }
   if (response.status !== expected) throw new Error(`Expected HTTP ${expected}, received ${response.status}.`);
   if (validate) {

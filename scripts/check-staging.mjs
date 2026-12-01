@@ -82,11 +82,13 @@ if (stripeConfigured && !/^(?:sk|rk)_test_/.test(env.STRIPE_SECRET_KEY ?? "")) i
 if (stripeConfigured && !env.STRIPE_WEBHOOK_SECRET?.startsWith("whsec_")) issues.push("Set the Stripe webhook signing secret.");
 if (mailConfigured && (!env.RESEND_API_KEY || !env.AUTH_EMAIL_FROM)) issues.push("Configure both the receipt sender and email API key.");
 
-const pushProviders = [
+const optionalProviders = [
   ["FCM", ["FCM_PROJECT_ID", "FCM_CLIENT_EMAIL", "FCM_PRIVATE_KEY"]],
   ["APNs", ["APNS_TEAM_ID", "APNS_KEY_ID", "APNS_PRIVATE_KEY", "APNS_TOPIC"]],
+  ["Apple sign-in", ["APPLE_CLIENT_ID", "APPLE_CLIENT_SECRET"]],
+  ["Google sign-in", ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"]],
 ];
-for (const [provider, keys] of pushProviders) {
+for (const [provider, keys] of optionalProviders) {
   const configured = keys.some(key => Boolean(env[key]?.trim()));
   const missing = keys.filter(key => !env[key]?.trim());
   if (configured && missing.length) issues.push(`${provider} setup is incomplete. Set ${missing.join(", ")}.`);

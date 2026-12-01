@@ -53,6 +53,15 @@ export class AuthController {
       return;
     }
 
+    if (path === '/api/v1/auth/providers' && source.method === 'GET') {
+      output.setHeader('Cache-Control', 'no-store');
+      output.json({
+        apple: Boolean(process.env.APPLE_CLIENT_ID && process.env.APPLE_CLIENT_SECRET),
+        google: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
+      });
+      return;
+    }
+
     const legacy =
       path.startsWith('/api/auth/') ||
       path.startsWith('/api/v1/business/legacy-auth/');

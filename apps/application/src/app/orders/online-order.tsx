@@ -191,7 +191,7 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
               dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Vienna",
             })}</time>
           </p>}
-          {error === "unavailable" && <Link href={signInHref(pathname)}>{german ? "Anmelden" : "Sign in"}</Link>}
+          {error === "unavailable" && <Link href={signInHref(returnedFromPayment ? pathname + "?payment=return" : pathname)}>{german ? "Anmelden" : "Sign in"}</Link>}
           <Button size="sm" variant="secondary" onPress={() => setRefresh(value => value + 1)}>
             {german ? "Erneut versuchen" : "Try again"}
           </Button>
