@@ -27,7 +27,7 @@ Use JDK 21 and the Android SDK specified in `android/variables.gradle`. The debu
 
 Set `ANDROID_KEYSTORE_PATH` to the absolute path of your existing upload keystore. Set `ANDROID_KEY_ALIAS`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_PASSWORD` in the shell environment or CI secret store. Set `CAPACITOR_SERVER_URL` to your hosted application origin.
 
-From the repository root on Windows, run `npm run android:apk` or `npm run android:aab`. Under `apps/application/android/app/build/outputs/`, the files are `apk/release/app-release.apk` and `bundle/release/app-release.aab`.
+From the repository root, run `npm run android:apk -w application` or `npm run android:aab -w application`. Under `apps/application/android/app/build/outputs/`, the files are `apk/release/app-release.apk` and `bundle/release/app-release.aab`.
 
 ## iOS
 

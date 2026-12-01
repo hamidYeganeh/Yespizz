@@ -9,9 +9,9 @@
     "lint": "eslint",
     "check-types": "next typegen && tsc --noEmit",
     "android:run": "node scripts/prepare-native.mjs && cap run android",
-    "android:staging": "node ../../scripts/native-origin.mjs && cap sync android && cd android && gradlew.bat assembleDebug",
-    "android:apk": "node ../../scripts/native-origin.mjs && cap sync android && cd android && gradlew.bat assembleRelease",
-    "android:aab": "node ../../scripts/native-origin.mjs && cap sync android && cd android && gradlew.bat bundleRelease",
+    "android:staging": "node ../../scripts/native-origin.mjs && cap sync android && node ../../scripts/gradle-android.mjs assembleDebug",
+    "android:apk": "node ../../scripts/native-origin.mjs && cap sync android && node ../../scripts/gradle-android.mjs assembleRelease",
+    "android:aab": "node ../../scripts/native-origin.mjs && cap sync android && node ../../scripts/gradle-android.mjs bundleRelease",
     "ios:sync:connected": "node ../../scripts/native-origin.mjs && cap sync ios"
   },
   "dependencies": {

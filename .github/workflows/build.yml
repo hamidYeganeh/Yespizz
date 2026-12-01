@@ -202,8 +202,8 @@ jobs:
           umask 077
           printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > apps/application/android/app/google-services.json
           node -e 'const config = require("./apps/application/android/app/google-services.json"); if (!config.client?.some(client => client.client_info?.android_client_info?.package_name === "com.yespiz.application")) process.exit(1)'
-      - run: bash gradlew assembleDebug
-        working-directory: apps/${{ matrix.app }}/android
+      - run: node ../../scripts/gradle-android.mjs assembleDebug
+        working-directory: apps/${{ matrix.app }}
       - name: Verify courier location permissions
         if: matrix.app == 'courier'
         working-directory: apps/courier/android
@@ -253,7 +253,7 @@ jobs:
           trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
           unset ANDROID_KEYSTORE_BASE64
-          bash gradlew --no-daemon bundleRelease
+          (cd .. && GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.daemon=false" node ../../scripts/gradle-android.mjs bundleRelease)
           unzip -p app/build/outputs/bundle/release/app-release.aab base/assets/capacitor.config.json | node ../../../scripts/check-native-package.mjs
           jarsigner -J-Duser.language=en -verify app/build/outputs/bundle/release/app-release.aab | grep -Fx 'jar verified.'
           expected_cert=$(keytool -exportcert -rfc -keystore "$ANDROID_KEYSTORE_PATH" -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD)

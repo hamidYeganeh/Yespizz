@@ -8,8 +8,8 @@
     "start": "next start -p 7034",
     "lint": "eslint",
     "android:run": "cap run android",
-    "android:debug": "cap sync android && cd android && gradlew.bat assembleDebug",
-    "android:staging": "node ../../scripts/native-origin.mjs && cap sync android && cd android && gradlew.bat assembleDebug"
+    "android:debug": "cap sync android && node ../../scripts/gradle-android.mjs assembleDebug",
+    "android:staging": "node ../../scripts/native-origin.mjs && cap sync android && node ../../scripts/gradle-android.mjs assembleDebug"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.3",
