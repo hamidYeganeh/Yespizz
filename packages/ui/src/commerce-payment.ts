@@ -125,6 +125,10 @@ export async function startPayment(order: Order, requestOrigin: string) {
   let attempt = order.attempt;
   if (order.sessionId) {
     const current = await stripe<StripeSession>(`checkout/sessions/${encodeURIComponent(order.sessionId)}`);
+    if (current.payment_status === "paid") {
+      await reconcilePayment(current);
+      return { url: null };
+    }
     if (current.status === "open" && current.url) return { url: current.url };
     if (current.status !== "expired" && !(current.status === "complete" && order.paymentStatus === "failed")) return { url: null };
     const nextAttempt = withCommerce(db => {
@@ -185,7 +189,7 @@ function locatePayment(session: StripeSession) {
   return withCommerce(db => {
     const order = findOrder(db, session.client_reference_id);
     if (!order || session.id !== order.sessionId || session.amount_total !== order.total || session.currency !== "eur") return null;
-    if (session.payment_status === "paid" && order.stage === "pending_payment") {
+    if (session.payment_status === "paid" && session.payment_intent && order.stage === "pending_payment") {
       order.paymentIntent = session.payment_intent;
       order.paymentStatus = "paid";
       transition(order, "received");
@@ -196,6 +200,21 @@ function locatePayment(session: StripeSession) {
     }
     return order;
   }, true);
+}
+
+async function reconcilePayment(session: StripeSession) {
+  const order = locatePayment(session);
+  if (order?.paymentStatus === "paid") {
+    await Promise.allSettled([sendReceipt(order), sendOrderPush(order, "received")]);
+  }
+}
+
+export async function checkPayment(order: Order) {
+  if (order.stage === "pending_payment" && order.sessionId && paymentsAvailable()) {
+    const session = await stripe<StripeSession>(`checkout/sessions/${encodeURIComponent(order.sessionId)}`);
+    await reconcilePayment(session);
+  }
+  return withCommerce(db => findOrder(db, order.reference) ?? order);
 }
 
 async function sendReceipt(order: Order) {

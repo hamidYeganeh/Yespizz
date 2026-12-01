@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { cookies } from "next/headers";
 import { z } from "zod";
 import { apiFetch, authPost, authSession } from "../../../../../../../packages/staff/api-client";
@@ -6,7 +7,7 @@ import { addressSchema, catalog, delivery, orderSchema, parse, previewDelivery, 
 import { CommerceError, customerOrders, findOrder, getRecord, insertOrder, publicOrder,
   rankOffers, records, saveOrder, transition, withCommerce, writeRecord } from "../../../../../../../packages/ui/src/commerce-store";
 import { businesses } from "../../../../../../../packages/ui/src/order-store";
-import { connectEnabled, cardsFor, openCardSetup, paymentsAvailable, refundPayment, removeCard, startPayment, stripeWebhook } from "../../../../../../../packages/ui/src/commerce-payment";
+import { checkPayment, connectEnabled, cardsFor, openCardSetup, paymentsAvailable, refundPayment, removeCard, startPayment, stripeWebhook } from "../../../../../../../packages/ui/src/commerce-payment";
 import { inputText, jsonBody, respond, sameOrigin } from "../../../../../../../packages/ui/src/commerce-http";
 import { addSupportMessage, parseAttachment, supportFile, ticketFor, ticketsFor } from "../../../../../../../packages/ui/src/commerce-support";
 import { pushAvailable, sendOrderPush } from "../../../../../../../packages/ui/src/commerce-push";
@@ -137,6 +138,10 @@ async function handle(request: Request, path: string[]) {
         sameOrigin(request);
         return startPayment(order, request.headers.get("origin") || url.origin);
       }
+      if (method === "POST" && action === "payment-status") {
+        sameOrigin(request);
+        return publicOrder(await checkPayment(order));
+      }
       if (method === "POST" && action === "cancel") {
         const body = await jsonBody(request);
         const reason = inputText(body.reason, 500) || "Cancelled by customer";
@@ -218,10 +223,20 @@ async function handle(request: Request, path: string[]) {
         }
         if (id === "favorites" && action) return writeRecord(scope, id, inputText(action, 80, true), {});
         if (id === "cart") {
-          const cart = parse(z.object({ simple: z.record(z.string().max(80), z.number().int().min(0).max(200)),
+          const cartSchema = z.object({ simple: z.record(z.string().max(80), z.number().int().min(0).max(200)),
             configured: z.array(z.object({ key: z.string().max(800), id: z.string().max(80), name: z.string().max(120),
               quantity: z.number().int().min(1).max(200), unitPrice: z.number().int().min(1).max(1000000), size: z.string().max(80).optional(),
-              toppings: z.array(z.string().max(80)).max(15), removed: z.array(z.string().max(80)).max(15) })).max(50) }), body.value);
+              toppings: z.array(z.string().max(80)).max(15), removed: z.array(z.string().max(80)).max(15) })).max(50) });
+          if (method === "PATCH" && !action && body.clearIfUnchanged !== undefined) {
+            const expected = parse(cartSchema, body.clearIfUnchanged);
+            return withCommerce(db => {
+              const saved = db.prepare("SELECT data FROM commerce_records WHERE scope=? AND collection='cart' AND id=?").get(scope, key);
+              if (!saved || !isDeepStrictEqual(JSON.parse(String(saved.data)).value, expected)) return { cleared: false };
+              db.prepare("DELETE FROM commerce_records WHERE scope=? AND collection='cart' AND id=?").run(scope, key);
+              return { cleared: true };
+            }, true);
+          }
+          const cart = parse(cartSchema, body.value);
           return writeRecord(scope, id, key, { value: cart });
         }
         return writeRecord(scope, id, key, { value: body.value });

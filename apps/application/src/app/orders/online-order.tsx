@@ -67,6 +67,7 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
   const name = (value: string) => labels[value]?.[german ? 1 : 0] ?? value;
   const trackingRevision = useRef(0);
   const [refresh, setRefresh] = useState(0);
+  const connectionUnavailable = error === "connection";
 
   useEffect(() => {
     const controller = new AbortController();
@@ -86,15 +87,19 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
         if (controller.signal.aborted || revision !== trackingRevision.current) return;
         setSnapshot({ key: trackingKey, order: value, checkedAt: new Date().toISOString() });
         setError(navigator.onLine ? null : "connection");
-        if (value.paymentStatus === "paid") {
+        if (value.paymentStatus !== "paid") return;
+        try {
           const key = `yespizz-checkout-${value.reference}`;
           const basket = sessionStorage.getItem(key);
-          const current = JSON.stringify([localStorage.getItem("yespiz-basket") ?? "{}", localStorage.getItem(configuredBasketKey) ?? "[]"]);
+          const simple = localStorage.getItem("yespiz-basket") ?? "{}";
+          const configured = localStorage.getItem(configuredBasketKey) ?? "[]";
+          const current = JSON.stringify([simple, configured]);
           if (basket && basket === current) {
+            const clearIfUnchanged = { simple: JSON.parse(simple), configured: JSON.parse(configured) };
             localStorage.removeItem("yespiz-basket");
             localStorage.removeItem(configuredBasketKey);
             window.dispatchEvent(new Event("storage"));
-            void commerceApi("me/cart", "PUT", { value: { simple: {}, configured: [] } }).catch(() => {});
+            void commerceApi("me/cart", "PATCH", { clearIfUnchanged }).catch(() => {});
           }
           sessionStorage.removeItem(key);
           const orderKey = sessionStorage.getItem(`yespizz-checkout-key-${value.reference}`);
@@ -102,6 +107,8 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
             sessionStorage.removeItem(`yespizz-open-checkout-${orderKey}`);
             sessionStorage.removeItem(`yespizz-checkout-key-${value.reference}`);
           }
+        } catch {
+          // Storage access is optional for tracking and may be blocked by the browser.
         }
       } catch (failure) {
         if (controller.signal.aborted || revision !== trackingRevision.current) return;
@@ -124,8 +131,8 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
     };
   }, [path, suffix, trackingKey, refresh]);
 
-  async function action(type: "cancel" | "payment") {
-    if (actionInFlight.current) return;
+  async function action(type: "cancel" | "payment" | "payment-status") {
+    if (actionInFlight.current || connectionUnavailable || !navigator.onLine) return;
     actionInFlight.current = true;
     setBusy(true);
     setActionError("");
@@ -136,7 +143,10 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
         setSnapshot({ key: trackingKey, order: cancelled, checkedAt: new Date().toISOString() });
         setError(null);
       }
-      else {
+      else if (type === "payment-status") {
+        await commerceApi(`${path}/payment-status${suffix}`, "POST", {}, AbortSignal.timeout(24_000));
+        setRefresh(value => value + 1);
+      } else {
         const result = await commerceApi<{ url: string | null }>(`${path}/payment${suffix}`, "POST", {}, AbortSignal.timeout(20_000));
         if (result?.url === null) setRefresh(value => value + 1);
         else if (typeof result?.url === "string" && result.url.trim()) window.location.assign(result.url);
@@ -220,14 +230,18 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
           <p><Link href={`/profile/help/chat?order=${encodeURIComponent(reference)}${access ? `&access=${encodeURIComponent(access)}` : ""}`}>{german ? "Hilfe zur Bestellung" : "Get help with this order"}</Link></p>
           {order.stage === "delivered" && <Link className="receipt-review-action" href={`/orders/review?order=${encodeURIComponent(reference)}${access ? "&access=" + encodeURIComponent(access) : ""}`}><Star/>{german ? "Bestellung bewerten" : "Review your order"}</Link>}
           {actionError && <p role="alert">{actionError}</p>}
+          {connectionUnavailable && (order.stage === "pending_payment" || (cancellable && cancel)) && <p>
+            {german ? "Sobald der Bestellstatus wieder aktuell ist, kannst du fortfahren."
+              : "You can continue once the order status has refreshed."}
+          </p>}
           {order.stage === "pending_payment" && <>
             <p role="status">{order.paymentStatus === "failed"
               ? (german ? "Die Zahlung ist fehlgeschlagen. Du kannst sie erneut versuchen." : "The payment failed. You can try again.")
               : returnedFromPayment
                 ? (german ? "Wir warten auf die Zahlungsbestätigung. Das Restaurant erhält deine Bestellung danach. Der Status aktualisiert sich automatisch." : "We’re waiting for payment confirmation. The restaurant receives your order after that. The status updates automatically.")
                 : (german ? "Wenn du bereits bezahlt hast, warte hier auf die Bestätigung. Der Status aktualisiert sich automatisch." : "If you already paid, wait here for confirmation. The status updates automatically.")}</p>
-            <Button isDisabled={busy} onPress={() => {
-              if (returnedFromPayment && order.paymentStatus !== "failed") setRefresh(value => value + 1);
+            <Button isDisabled={busy || connectionUnavailable} onPress={() => {
+              if (returnedFromPayment && order.paymentStatus !== "failed") void action("payment-status");
               else void action("payment");
             }}>{order.paymentStatus === "failed"
               ? (german ? "Zahlung erneut versuchen" : "Retry payment")
@@ -235,7 +249,7 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
                 : (german ? "Zahlung fortsetzen" : "Resume payment")}</Button>
           </>}
           {cancellable && (cancel ? <><label>{german ? "Grund" : "Reason"}<Input value={reason} onChange={event => setReason(event.target.value)} /></label>
-            <Button variant="danger" isDisabled={busy} onPress={() => void action("cancel")}>{german ? "Bestellung stornieren" : "Cancel order"}</Button></>
+            <Button variant="danger" isDisabled={busy || connectionUnavailable} onPress={() => void action("cancel")}>{german ? "Bestellung stornieren" : "Cancel order"}</Button></>
             : <Link href={`/${path}/cancel${suffix}`}>{german ? "Stornieren" : "Cancel order"}</Link>)}
         </>}
       </Card.Content>

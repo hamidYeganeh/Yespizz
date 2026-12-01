@@ -63,6 +63,14 @@ assert.equal(availableDelivery.etaMinutes, 30);
 assert.equal(availableDelivery.scheduledAt, null);
 assert.deepEqual(await customer(deliveryPreview + "9999"), { unavailable: true });
 await login(customer, application, config.customerEmail);
+const cartPath = application + "/me/cart";
+const purchasedCart = { simple: { "2": 1 }, configured: [] };
+const newerCart = { simple: { "2": 2 }, configured: [] };
+await customer(cartPath, "PUT", { value: newerCart });
+assert.deepEqual(await customer(cartPath, "PATCH", { clearIfUnchanged: purchasedCart }), { cleared: false });
+assert.deepEqual((await customer(cartPath)).value, newerCart);
+assert.deepEqual(await customer(cartPath, "PATCH", { clearIfUnchanged: newerCart }), { cleared: true });
+assert.equal(await customer(cartPath), null);
 await login(restaurant, business, config.restaurants[0].email);
 const reference = "FIT" + randomUUID();
 const basket = {

@@ -37,7 +37,7 @@ const { staffCommerce } = await import("../packages/ui/src/commerce-staff.ts");
 const { activateShift, endShift, handoff, jobs, plan, shiftCode, updateCourierLocation } =
   await import("../packages/ui/src/couriers.ts");
 const { addSupportMessage, ticketFor } = await import("../packages/ui/src/commerce-support.ts");
-const { localDemo, stripeWebhook, startPayment, settleDelivery, refundPayment } = await import("../packages/ui/src/commerce-payment.ts");
+const { checkPayment, localDemo, stripeWebhook, startPayment, settleDelivery, refundPayment } = await import("../packages/ui/src/commerce-payment.ts");
 const { sendOrderPush } = await import("../packages/ui/src/commerce-push.ts");
 const { catalog, delivery, previewDelivery, slots, quoteWithOffers } = await import("../apps/application/src/lib/commerce.ts");
 const { matchesRequestOrigin } = await import("../packages/staff/api-client.ts");
@@ -145,6 +145,7 @@ try {
     }
   }
   process.env.YESPIZZ_LOCAL_DEMO = "0";
+  let checkoutSession;
   globalThis.fetch = async (input, options) => {
     const url = new URL(input);
     assert.equal(url.origin, "https://api.stripe.com");
@@ -152,10 +153,10 @@ try {
       const params = new URLSearchParams(options.body);
       assert.equal(params.get("client_reference_id"), "stripe-creation");
       assert.equal(params.get("line_items[0][price_data][unit_amount]"), "1700");
-      assert.equal(params.get("cancel_url"), "https://staging.example.invalid/payment?resume=stripe-creation");
+      assert.equal(params.get("cancel_url"), "https://staging.example.invalid/payment?resume=stripe-creation&payment=cancelled");
       assert.equal(params.get("success_url"), "https://staging.example.invalid/orders/stripe-creation?payment=return");
       started.push(new Headers(options.headers).get("idempotency-key"));
-    }
+    } else if (checkoutSession) return Response.json(checkoutSession);
     return Response.json({ id: "cs_test_" + started.length, status: sessionStatus, url: "https://checkout.stripe.com/fixture" });
   };
   try {
@@ -167,14 +168,34 @@ try {
     await startPayment(storedPayment(), "http://localhost:7031");
     assert.deepEqual(started, ["order-stripe-creation-0", "order-stripe-creation-1"]);
     assert.equal(storedPayment().sessionId, "cs_test_2");
-    await paymentEvent("checkout.session.async_payment_succeeded", {
+    const paidSession = {
       id: "cs_test_2", client_reference_id: "stripe-creation", amount_total: 1700,
       currency: "eur", payment_status: "paid", status: "complete", payment_intent: "pi_fixture",
-    });
+    };
+    checkoutSession = { ...paidSession, amount_total: 1 };
+    assert.equal((await checkPayment(storedPayment())).paymentStatus, "pending");
+    await paymentEvent("checkout.session.async_payment_failed", { ...paidSession, payment_status: "unpaid" });
+    assert.equal(storedPayment().paymentStatus, "failed");
+    checkoutSession = paidSession;
+    assert.deepEqual(await startPayment(storedPayment(), "http://localhost:7031"), { url: null });
+    assert.equal((await checkPayment(storedPayment())).paymentStatus, "paid");
+    await paymentEvent("checkout.session.async_payment_succeeded", paidSession);
+    assert.equal(storedPayment().events.filter(event => event.stage === "received").length, 1);
+    assert.deepEqual(started, ["order-stripe-creation-0", "order-stripe-creation-1"]);
+    seed("manual-payment-check", true);
+    checkoutSession = { ...paidSession, id: "cs_fixture", client_reference_id: "manual-payment-check" };
+    const manualOrder = withCommerce(db => findOrder(db, "manual-payment-check"));
+    const confirmedOrder = await checkPayment(manualOrder);
+    assert.equal(confirmedOrder.stage, "received");
+    assert.equal(confirmedOrder.paymentStatus, "paid");
+    await paymentEvent("checkout.session.completed", checkoutSession);
+    assert.equal(withCommerce(db => findOrder(db, manualOrder.reference)).events.filter(event => event.stage === "received").length, 1);
     withCommerce(db => {
-      const order = findOrder(db, "stripe-creation");
-      transition(order, "accepted");
-      saveOrder(db, order);
+      for (const reference of ["stripe-creation", manualOrder.reference]) {
+        const order = findOrder(db, reference);
+        transition(order, "accepted");
+        saveOrder(db, order);
+      }
     }, true);
   } finally {
     globalThis.fetch = originalFetch;
