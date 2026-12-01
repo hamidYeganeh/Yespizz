@@ -2,9 +2,11 @@ import { constants } from "node:fs";
 import { access, lstat, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { publicHttpsOrigin } from "./public-https-origin.mjs";
 
 const issues = [];
 const env = process.env;
+const pilot = process.argv.includes("--pilot");
 const releaseDirectory = await realpath(fileURLToPath(new URL("../", import.meta.url)));
 function insideRelease(path) {
   const location = relative(releaseDirectory, path);
@@ -57,10 +59,7 @@ if (new Set(resolvedPaths.map(({ path }) => path)).size !== resolvedPaths.length
 
 const origins = ["BETTER_AUTH_URL", "ADMIN_AUTH_URL", "BUSINESS_AUTH_URL", "COURIER_PUBLIC_URL"].map(key => {
   try {
-    const url = new URL(env[key] ?? "");
-    if (url.protocol === "https:" && url.href === url.origin + "/" && !url.port &&
-        /^[a-z0-9.-]+$/.test(url.hostname) && url.hostname.includes(".") && !url.hostname.endsWith(".") &&
-        !/^(?:127\.|0\.|.*\.localhost$|.*\.invalid$|(?:.*\.)?example\.com$)/i.test(url.hostname)) return url.origin;
+    return publicHttpsOrigin(env[key]).origin;
   } catch {}
   issues.push(`${key} must be a public HTTPS origin.`);
 });
@@ -78,9 +77,11 @@ if (env.CUSTOMER_AUTH_DATABASE_URL || env.CUSTOMER_AUTH_DATABASE_DATABASE_URL_UN
 if (env.COMMERCE_DATABASE_URL || env.COMMERCE_POSTGRES_URL) issues.push("Unset the separate public commerce database on this shared SQLite host.");
 const stripeConfigured = Boolean(env.STRIPE_SECRET_KEY || env.STRIPE_WEBHOOK_SECRET);
 const mailConfigured = Boolean(env.RESEND_API_KEY || env.AUTH_EMAIL_FROM);
-if (stripeConfigured && !/^(?:sk|rk)_test_/.test(env.STRIPE_SECRET_KEY ?? "")) issues.push("Set a Stripe Test secret key.");
-if (stripeConfigured && !env.STRIPE_WEBHOOK_SECRET?.startsWith("whsec_")) issues.push("Set the Stripe webhook signing secret.");
-if (mailConfigured && (!env.RESEND_API_KEY || !env.AUTH_EMAIL_FROM)) issues.push("Configure both the receipt sender and email API key.");
+if ((stripeConfigured || pilot) && !/^(?:sk|rk)_test_\S+$/.test(env.STRIPE_SECRET_KEY ?? "")) issues.push("Set a Stripe Test secret key.");
+if ((stripeConfigured || pilot) && !/^whsec_\S+$/.test(env.STRIPE_WEBHOOK_SECRET ?? "")) issues.push("Set the Stripe webhook signing secret.");
+if ((mailConfigured || pilot) && (!env.RESEND_API_KEY?.trim() || !env.AUTH_EMAIL_FROM?.trim())) {
+  issues.push("Configure both the receipt sender and email API key.");
+}
 
 const optionalProviders = [
   ["FCM", ["FCM_PROJECT_ID", "FCM_CLIENT_EMAIL", "FCM_PRIVATE_KEY"]],
@@ -110,7 +111,7 @@ if (issues.length) {
   console.error(issues.join("\n"));
   process.exitCode = 1;
 } else {
-  console.log("Staging configuration passed local validation.");
+  console.log(pilot ? "Pilot provider configuration passed local validation." : "Staging configuration passed local validation.");
   if (!stripeConfigured) console.log("Stripe Test is not configured. Checkout is unavailable until both Stripe settings are supplied.");
   if (!mailConfigured) console.log("Email is not configured. Enable it before the pilot email checks.");
 }

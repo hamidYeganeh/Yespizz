@@ -1,17 +1,8 @@
 import { readFile } from "node:fs/promises";
+import { publicHttpsOrigin } from "./public-https-origin.mjs";
 
 const roles = ["application", "admin", "business", "courier"];
 const [role, target, publicTarget] = process.argv.slice(2);
-
-function httpsOrigin(value) {
-  const url = new URL(value);
-  if (url.protocol !== "https:" || url.href !== url.origin + "/" ||
-      url.port || !/^[a-z0-9.-]+$/.test(url.hostname) || !url.hostname.includes(".") ||
-      url.hostname.endsWith(".") || /^(127\.|0\.|.*\.localhost$)/i.test(url.hostname)) {
-    throw new Error("Provide a public HTTPS hostname with the default port and no path.");
-  }
-  return url;
-}
 
 function config(origin) {
   return {
@@ -23,7 +14,7 @@ function config(origin) {
 if (role === "--all" || role === "--caddy") {
   const input = JSON.parse(await readFile(target, "utf8"));
   const mappings = roles.map(name => ({
-    name, host: httpsOrigin(input[name]?.host), public: httpsOrigin(input[name]?.public),
+    name, host: publicHttpsOrigin(input[name]?.host), public: publicHttpsOrigin(input[name]?.public),
   }));
   const hosts = new Set(mappings.map(({ host }) => host.hostname));
   const publicHosts = new Set(mappings.map(mapping => mapping.public.hostname));
@@ -51,8 +42,8 @@ if (role === "--all" || role === "--caddy") {
   }
 } else {
   if (!roles.includes(role)) throw new Error("Usage: node scripts/vercel-front-door.mjs <role> <host-origin> [public-origin] or --all <mapping.json>");
-  const origin = httpsOrigin(target);
-  if (publicTarget && httpsOrigin(publicTarget).hostname === origin.hostname) {
+  const origin = publicHttpsOrigin(target);
+  if (publicTarget && publicHttpsOrigin(publicTarget).hostname === origin.hostname) {
     throw new Error("The persistent host and public Vercel hostname must differ.");
   }
   console.log(JSON.stringify(config(origin), null, 2));

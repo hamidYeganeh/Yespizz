@@ -1,11 +1,19 @@
 import { createHmac } from "node:crypto";
 import { orderDeliveryTime } from "../packages/ui/src/order-delivery-time.ts";
+import { publicHttpsOrigin } from "./public-https-origin.mjs";
 
 const anonymous = body => body === null;
 const setup = process.argv.includes("--setup");
 const expectedRelease = process.env.PILOT_EXPECTED_RELEASE;
 if ((setup || expectedRelease) && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(expectedRelease ?? "")) {
   throw new Error("Set PILOT_EXPECTED_RELEASE to the deployed Git commit SHA before verifying a release.");
+}
+const origins = Object.fromEntries(["BETTER_AUTH_URL", "ADMIN_AUTH_URL", "BUSINESS_AUTH_URL", "COURIER_PUBLIC_URL"].map(key => {
+  try { return [key, publicHttpsOrigin(process.env[key])]; }
+  catch { throw new Error(`${key} must be a public HTTPS origin.`); }
+}));
+if (new Set(Object.values(origins).map(url => url.origin)).size !== 4) {
+  throw new Error("Use a separate HTTPS origin for each app.");
 }
 const accounts = [
   ["Customer", "CUSTOMER", "BETTER_AUTH_URL", "/api/v1/auth", "__Secure-better-auth.session_token"],
@@ -47,8 +55,7 @@ if (expectedRelease) {
 }
 
 async function check([name, setting, path, expected, validate, headers]) {
-  const base = new URL(process.env[setting] ?? "");
-  if (base.protocol !== "https:") throw new Error("HTTPS origin required.");
+  const base = origins[setting];
   const url = new URL(path, base);
   const response = await fetch(url, { redirect: "manual", headers, signal: AbortSignal.timeout(10_000) });
   if (expectedRelease && response.headers.get("x-yespizz-release") !== expectedRelease) {
@@ -109,8 +116,7 @@ async function verifySession([label, role, setting, prefix, cookieName]) {
   const email = process.env[`PILOT_${role}_EMAIL`]?.trim();
   const password = process.env[`PILOT_${role}_PASSWORD`];
   if (!email || !password) throw new Error("Test account email and password required.");
-  const base = new URL(process.env[setting] ?? "");
-  if (base.protocol !== "https:" || base.href !== base.origin + "/") throw new Error("HTTPS origin required.");
+  const base = origins[setting];
   const request = (path, init) => fetch(new URL(prefix + path, base), {
     redirect: "error", signal: AbortSignal.timeout(10_000), ...init,
   });
@@ -245,7 +251,7 @@ async function verifyStripeCheckout(reference, total, unpaid) {
       checkout.amount_total !== total || checkout.currency !== "eur") {
     throw new Error(`Stripe Test checkout did not match the order, payment state and EUR total (HTTP ${response.status}).`);
   }
-  const customerOrigin = new URL(process.env.BETTER_AUTH_URL).origin;
+  const customerOrigin = origins.BETTER_AUTH_URL.origin;
   const success = new URL(`/orders/${encodeURIComponent(reference)}`, customerOrigin);
   success.searchParams.set("payment", "return");
   const cancel = new URL("/payment", customerOrigin);
@@ -292,8 +298,7 @@ async function verifyOrder(sessions) {
   const reads = sessions.slice(0, unpaid ? 2 : sessions.length).map(({ base, prefix, cookie }, index) =>
     read(base, prefix + orderPath + (index === 0 ? "/tracking" : ""), cookie, accounts[index][0]));
   if (withCourier) {
-    const origin = new URL(process.env.COURIER_PUBLIC_URL);
-    if (origin.protocol !== "https:" || origin.href !== origin.origin + "/") throw new Error("Courier HTTPS origin required.");
+    const origin = origins.COURIER_PUBLIC_URL;
     reads.push(read(origin, "/api/courier", "courier-shift=" + shift, "Courier").then(jobs =>
       Array.isArray(jobs) ? jobs.find(job => job.reference === reference) : null));
   }
@@ -367,7 +372,7 @@ async function verifyOrder(sessions) {
     for (let attempt = 0; !matches && attempt < 2; attempt++) {
       const [tracked, jobs] = await Promise.all([
         read(customer.base, customer.prefix + orderPath + "/tracking", customer.cookie, "Customer tracking"),
-        read(process.env.COURIER_PUBLIC_URL, "/api/courier", "courier-shift=" + shift, "Courier"),
+        read(origins.COURIER_PUBLIC_URL, "/api/courier", "courier-shift=" + shift, "Courier"),
       ]);
       matches = matchingLocation(tracked, Array.isArray(jobs) ? jobs.find(job => job.reference === reference) : null);
     }
@@ -404,8 +409,7 @@ if (process.argv.includes("--webhook")) {
   try {
     const secret = process.env.STRIPE_WEBHOOK_SECRET;
     if (!secret?.startsWith("whsec_")) throw new Error("Set the staging webhook signing secret.");
-    const base = new URL(process.env.BETTER_AUTH_URL ?? "");
-    if (base.protocol !== "https:" || base.href !== base.origin + "/") throw new Error("Customer HTTPS origin required.");
+    const base = origins.BETTER_AUTH_URL;
     const url = new URL("/api/v1/webhooks/stripe", base);
     // This event type is deliberately outside all payment and refund handlers.
     const body = JSON.stringify({ type: "yespizz.staging.probe", data: { object: {} } });
