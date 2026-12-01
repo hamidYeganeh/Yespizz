@@ -6,6 +6,21 @@ import { commerceApi } from "./commerce-client";
 
 const deviceKey = "yespizz-push-device";
 
+export function hasNativePushRegistration() {
+  return Capacitor.isNativePlatform() && Boolean(localStorage.getItem(deviceKey));
+}
+
+export async function confirmNativePushRegistration(signal: AbortSignal) {
+  if (!hasNativePushRegistration()) return false;
+  const id = localStorage.getItem(deviceKey);
+  const devices = await commerceApi<{ id: string }[]>("me/devices", "GET", undefined, signal);
+  const registered = devices.some(device => device.id === id);
+  if (!registered && !signal.aborted && localStorage.getItem(deviceKey) === id) {
+    localStorage.removeItem(deviceKey);
+  }
+  return registered;
+}
+
 export async function enableNativePush() {
   const platform = Capacitor.getPlatform();
   if (platform !== "android" && platform !== "ios") throw new Error("Push is available in the mobile app.");
@@ -32,8 +47,13 @@ export async function enableNativePush() {
 }
 
 export async function disconnectNativePush() {
+  if (!Capacitor.isNativePlatform()) return;
   const id = localStorage.getItem(deviceKey);
-  if (!id || !Capacitor.isNativePlatform()) return;
-  await commerceApi(`me/devices/${encodeURIComponent(id)}`, "DELETE");
-  localStorage.removeItem(deviceKey);
+  if (!id) return;
+  try {
+    await commerceApi(`me/devices/${encodeURIComponent(id)}`, "DELETE");
+    localStorage.removeItem(deviceKey);
+  } finally {
+    await PushNotifications.unregister().catch(() => {});
+  }
 }

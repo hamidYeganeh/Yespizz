@@ -8,6 +8,8 @@ For Play uploads, set `YESPIZZ_ANDROID_VERSION_CODE` higher than the latest uplo
 
 For connected staging APKs, set `CAPACITOR_SERVER_URL` to the corresponding public HTTPS origin and run `npm run android:staging -w application` and `npm run android:staging -w courier` from the repository root. Set the origin separately for each build. The staging commands and the customer's signed release commands reject missing URLs and local HTTP URLs.
 
+For customer Android push, place the Firebase client configuration for `com.yespiz.application` at `android/app/google-services.json` before building. In GitHub Actions, set the `GOOGLE_SERVICES_JSON_BASE64` secret and select `android_push` when starting the workflow. Configure the matching FCM project on the staging server and verify receipt on a device.
+
 For local emulator testing, start the application on port 7031 and run in PowerShell:
 
 ```powershell
@@ -28,6 +30,8 @@ From the repository root on Windows, run `npm run android:apk` or `npm run andro
 ## iOS
 
 From the repository root on macOS, run `npm run ios:sync:connected -w application` with the intended public HTTPS origin in `CAPACITOR_SERVER_URL`. The CI simulator build uses a fixture origin. For TestFlight, sync the actual origin, select the Apple team for `com.yespiz.application`, set a new build number and archive the App scheme for a generic iOS device. Validate the archive in Xcode Organizer before uploading through the authorized account.
+
+For an exported TestFlight package, the archive script checks the final signature, build number, HTTPS origin and production APNs entitlement. Set `APNS_PRODUCTION=1` on the staging server when testing push from TestFlight and use the configured app bundle ID as `APNS_TOPIC`.
 
 On macOS with Xcode installed:
 

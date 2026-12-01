@@ -29,3 +29,25 @@ test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$bundle/Info.plist"
 node scripts/check-native-package.mjs < "$bundle/capacitor.config.json"
 codesign --verify --deep --strict "$bundle"
 xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$options" -exportPath "$output/export"
+
+set -- "$output/export/"*.ipa
+if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+  echo 'Expected one exported iOS package.' >&2
+  exit 78
+fi
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+ditto -x -k "$1" "$scratch"
+set -- "$scratch/Payload/"*.app
+if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
+  echo 'Expected one application in the exported iOS package.' >&2
+  exit 78
+fi
+codesign --verify --deep --strict "$1"
+codesign -d --entitlements - "$1" > "$scratch/entitlements.plist"
+if [ "$(/usr/libexec/PlistBuddy -c 'Print :aps-environment' "$scratch/entitlements.plist")" != production ]; then
+  echo 'The exported app must use the production APNs entitlement for TestFlight.' >&2
+  exit 78
+fi
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$1/Info.plist")" = "$build_number"
+node scripts/check-native-package.mjs < "$1/capacitor.config.json"

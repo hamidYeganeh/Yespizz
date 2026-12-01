@@ -82,6 +82,19 @@ if (stripeConfigured && !/^(?:sk|rk)_test_/.test(env.STRIPE_SECRET_KEY ?? "")) i
 if (stripeConfigured && !env.STRIPE_WEBHOOK_SECRET?.startsWith("whsec_")) issues.push("Set the Stripe webhook signing secret.");
 if (mailConfigured && (!env.RESEND_API_KEY || !env.AUTH_EMAIL_FROM)) issues.push("Configure both the receipt sender and email API key.");
 
+const pushProviders = [
+  ["FCM", ["FCM_PROJECT_ID", "FCM_CLIENT_EMAIL", "FCM_PRIVATE_KEY"]],
+  ["APNs", ["APNS_TEAM_ID", "APNS_KEY_ID", "APNS_PRIVATE_KEY", "APNS_TOPIC"]],
+];
+for (const [provider, keys] of pushProviders) {
+  const configured = keys.some(key => Boolean(env[key]?.trim()));
+  const missing = keys.filter(key => !env[key]?.trim());
+  if (configured && missing.length) issues.push(`${provider} setup is incomplete. Set ${missing.join(", ")}.`);
+}
+if (env.APNS_PRODUCTION && !["0", "1"].includes(env.APNS_PRODUCTION)) {
+  issues.push("APNS_PRODUCTION must be 0 or 1.");
+}
+
 if (env.ORDER_ALERT_WEBHOOK) {
   try {
     const alert = new URL(env.ORDER_ALERT_WEBHOOK);

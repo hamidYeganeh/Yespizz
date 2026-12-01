@@ -9,6 +9,7 @@ import {NextIntlClientProvider} from "next-intl";
 import {getLocale, getTranslations} from "next-intl/server";
 import {ThemeProvider} from "next-themes";
 import { SmoothScroll } from "./components/smooth-scroll";
+import { NativePushNavigation } from "./components/native-push-navigation";
 import "./globals.css";
 import "@repo/icons/styles.css";
 
@@ -22,7 +23,7 @@ export default async function RootLayout({children}: LayoutProps<"/">) {
     <html lang={await getLocale()} suppressHydrationWarning>
       <body>
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false}>
-          <NextIntlClientProvider><DragGuard /><SmoothScroll />{children}</NextIntlClientProvider>
+          <NextIntlClientProvider><DragGuard /><SmoothScroll /><NativePushNavigation />{children}</NextIntlClientProvider>
         </ThemeProvider>
       </body>
     </html>

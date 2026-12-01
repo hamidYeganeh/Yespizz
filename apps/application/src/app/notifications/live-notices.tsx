@@ -6,7 +6,7 @@ import { useFormatter, useLocale } from "next-intl";
 import { Button } from "@heroui/react";
 import { commerceApi } from "@/lib/commerce-client";
 import { Capacitor } from "@capacitor/core";
-import { enableNativePush } from "@/lib/native-push";
+import { confirmNativePushRegistration, disconnectNativePush, enableNativePush, hasNativePushRegistration } from "@/lib/native-push";
 
 type Notice = { id: string; reference: string; stage: string; at: string; read: boolean };
 
@@ -15,9 +15,25 @@ export function LiveNotices() {
   const [loadError, setLoadError] = useState("");
   const [message, setMessage] = useState("");
   const [native, setNative] = useState(false);
-  const [enabling, setEnabling] = useState(false);
+  const [changingPush, setChangingPush] = useState(false);
+  const [pushEnabled, setPushEnabled] = useState(false);
   const german = useLocale().startsWith("de");
   const fmt = useFormatter();
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
+    const storedRegistration = hasNativePushRegistration();
+    setPushEnabled(storedRegistration);
+    if (storedRegistration) {
+      setChangingPush(true);
+      void confirmNativePushRegistration(signal).then(registered => {
+        if (!controller.signal.aborted) setPushEnabled(registered);
+      }).catch(() => {}).finally(() => {
+        if (!controller.signal.aborted) setChangingPush(false);
+      });
+    }
+    return () => controller.abort();
+  }, []);
   useEffect(() => {
     setNative(Capacitor.isNativePlatform());
     let active = true;
@@ -30,11 +46,26 @@ export function LiveNotices() {
     const timer = setInterval(load, 15000);
     return () => { active = false; clearInterval(timer); };
   }, [german]);
-  return <>{native && <Button isDisabled={enabling} variant="secondary" onPress={() => {
-    setEnabling(true);
-    void enableNativePush().then(() => setMessage(german ? "Push-Mitteilungen aktiviert" : "Push notifications enabled"))
-      .catch(error => setMessage(error.message)).finally(() => setEnabling(false));
-  }}>{german ? "Push-Mitteilungen aktivieren" : "Enable push notifications"}</Button>}
+  return <>{native && <Button isDisabled={changingPush} variant="secondary" onPress={async () => {
+    setChangingPush(true);
+    setMessage("");
+    try {
+      if (pushEnabled) {
+        await disconnectNativePush();
+        setMessage(german ? "Push-Mitteilungen deaktiviert" : "Push notifications disabled");
+      } else {
+        await enableNativePush();
+        setMessage(german ? "Push-Mitteilungen aktiviert" : "Push notifications enabled");
+      }
+    } catch {
+      setMessage(german ? "Push-Einstellung konnte nicht geändert werden. Prüfe die Verbindung und die Geräteberechtigung."
+        : "Could not change push notifications. Check your connection and device permissions.");
+    } finally {
+      setPushEnabled(hasNativePushRegistration());
+      setChangingPush(false);
+    }
+  }}>{pushEnabled ? (german ? "Push-Mitteilungen deaktivieren" : "Disable push notifications")
+    : (german ? "Push-Mitteilungen aktivieren" : "Enable push notifications")}</Button>}
     <p role="status">{loadError || message || (items && !items.length ? german ? "Keine Benachrichtigungen" : "No notifications" : "")}</p>
     <ul className="notice-list">{items?.map(item => <li className="py-4" key={item.id}>
       <Link href={`/orders/${encodeURIComponent(item.reference)}`}><strong>{item.stage.replaceAll("_", " ")}</strong><small>{item.reference}</small></Link>
