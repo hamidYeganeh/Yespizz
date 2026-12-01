@@ -11,7 +11,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { Button, Card, Input } from "@heroui/react";
 import { useFormatter, useLocale } from "next-intl";
 import { signInHref } from "@/lib/sign-in-return";
-import { orderStatusLabel } from "@/lib/order-status";
+import { orderStatusLabel } from "@repo/ui/order-status";
 import { commerceApi, CommerceRequestError } from "@/lib/commerce-client";
 import { configuredBasketKey } from "../payment/cart";
 import { OpenPaymentApp } from "../payment/open-payment-app";

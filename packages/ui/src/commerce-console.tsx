@@ -6,6 +6,7 @@ import { Button, Card, Input, TextArea } from "@heroui/react";
 import { Inbox, CookingPot, Bike, PackageCheck, Store, Layers, MessagesSquare, Receipt, ChartColumn, Users, Pizza, MapPin } from "lucide-react";
 import type { PublicOrder, Stage } from "./commerce-store";
 import { paymentWaitMinutes, restaurantWaitMinutes } from "./order-attention.mjs";
+import { orderStatusLabel } from "./order-status";
 import { orderDeliveryTime } from "./order-delivery-time";
 
 type Row = Record<string, unknown> & { id: string };
@@ -182,21 +183,6 @@ const orderGerman: Record<string, string> = {
   "Payment unconfirmed for at least 30 minutes": "Zahlung seit mindestens 30 Minuten unbestätigt",
   "Waiting for restaurant for at least 5 minutes": "Wartet seit mindestens fünf Minuten auf das Restaurant",
   "Delivery overdue": "Lieferung überfällig",
-  "pending_payment": "Zahlung ausständig",
-  "received": "Eingegangen",
-  "accepted": "Angenommen",
-  "preparing": "In Zubereitung",
-  "ready": "Abholbereit",
-  "out_for_delivery": "Unterwegs",
-  "delivered": "Zugestellt",
-  "rejected": "Abgelehnt",
-  "cancelled": "Storniert",
-  "pending": "Ausständig",
-  "paid": "Bezahlt",
-  "failed": "Fehlgeschlagen",
-  "refund_pending": "Rückerstattung ausständig",
-  "refunded": "Rückerstattet",
-  "refund_failed": "Rückerstattung fehlgeschlagen",
   "Pause incoming orders": "Bestellannahme pausieren",
   "Resume incoming orders": "Bestellannahme fortsetzen",
   "Accepting orders": "Bestellannahme aktiv",
@@ -289,7 +275,8 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
     const saved = localStorage.getItem("yespizz-staff-language");
     setOrderLanguage(saved === "de" || (!saved && navigator.language.startsWith("de")) ? "de" : "en");
   }, []);
-  const orderText = (key: string, fallback = key) => (orderLanguage === "de" ? orderGerman[key] : undefined) ?? fallback;
+  const orderText = (key: string) => (orderLanguage === "de" ? orderGerman[key] : undefined) ?? key;
+  const statusText = (status: string) => orderStatusLabel(status, orderLanguage === "de");
   const [orderConnection, setOrderConnection] = useState<"connecting" | "live" | "polling" | "unavailable">("connecting");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -619,8 +606,8 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
       {orderText("Could not refresh orders needing attention.")}{" "}<Button size="sm" variant="secondary" onPress={() => void loadOrders()}>{orderText("Try again")}</Button>
     </div>}
     {tab === "orders" && (visibleOrders.length ? visibleOrders.map(order => <Card key={order.reference}><Card.Content>
-      <small className="commerce-ref">{order.reference}</small><h2>{order.owner === "yespizz" && order.stage === "received" ? orderText("Awaiting restaurant acceptance") : orderText(order.stage, label(order.stage))}</h2>
-      <p>{money(order.total)} · {orderText(order.paymentStatus, label(order.paymentStatus))} · {[order.address.line, order.address.postalCode, order.address.city].filter(Boolean).join(", ")}</p>
+      <small className="commerce-ref">{order.reference}</small><h2>{order.owner === "yespizz" && order.stage === "received" ? orderText("Awaiting restaurant acceptance") : statusText(order.stage)}</h2>
+      <p>{money(order.total)} · {statusText(order.paymentStatus)} · {[order.address.line, order.address.postalCode, order.address.city].filter(Boolean).join(", ")}</p>
       {order.stage === "ready" && !order.courierId && staffRole !== "kitchen" && <p>
         <strong>{orderText("No courier assigned")}</strong>{" · "}
         <a href="/dashboard/dispatch">{orderText("Open courier dispatch")}</a>
@@ -647,7 +634,7 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
           {foundOrder.receipt.providerMessageId && <> · <code>{foundOrder.receipt.providerMessageId}</code></>}
         </p>}
         <details><summary>{orderText("Order timeline")}</summary><ol>{order.events.map((event, index) =>
-          <li key={index}><time dateTime={event.at}>{orderTimes[orderLanguage]!.format(new Date(event.at))}</time>{" · "}{orderText(event.stage, label(event.stage))}{event.reason && ` · ${event.reason}`}</li>
+          <li key={index}><time dateTime={event.at}>{orderTimes[orderLanguage]!.format(new Date(event.at))}</time>{" · "}{statusText(event.stage)}{event.reason && ` · ${event.reason}`}</li>
         )}</ol></details>
         <ul>{order.lines.map((line, index) => <li key={`${line.id}-${index}`}>
           {line.quantity} × {line.name}{line.size && ` · ${line.size}`}{line.toppings.length > 0 && ` · +${line.toppings.join(", ")}`}{line.removed.length > 0 && ` · −${line.removed.join(", ")}`}
@@ -662,7 +649,7 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
         }}>
           <label>{orderText("Status")} <select key={order.stage} name="stage" required defaultValue="" onChange={event => setSelectedStage(event.target.value)}>
             <option value="" disabled>{orderText("Choose next status")}</option>
-            {stagesFor(order.stage).map(stage => <option value={stage} key={stage}>{orderText(stage, label(stage))}</option>)}
+            {stagesFor(order.stage).map(stage => <option value={stage} key={stage}>{statusText(stage)}</option>)}
           </select></label>
           {order.stage === "received" && <label>{orderText("ETA (minutes)")}<Input name="eta" type="number" min={5} max={240} /></label>}
           {stagesFor(order.stage).includes(selectedStage as Stage) && ["rejected", "cancelled"].includes(selectedStage) && <label>{orderText("Reason for declining or cancelling")}<Input name="reason" maxLength={500} required /></label>}
@@ -819,7 +806,7 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
     {tab === "transactions" && <>{connect?.enabled && <p>{connect.ready ? "Stripe payouts connected" : <Button isDisabled={busy} onPress={() => void run(async () => {
       const { url } = await api<{ url: string }>("connect", "POST", {}); window.location.assign(url);
     })}>Set up Stripe payouts</Button>}</p>}
-      <ul className="commerce-list">{orders.map(order => <li key={order.reference}><span>{order.reference}<small>{orderText(order.paymentStatus, label(order.paymentStatus))}</small></span><strong>{money(order.total)}</strong></li>)}</ul>{!orders.length && <p>No transactions yet.</p>}</>}
+      <ul className="commerce-list">{orders.map(order => <li key={order.reference}><span>{order.reference}<small>{statusText(order.paymentStatus)}</small></span><strong>{money(order.total)}</strong></li>)}</ul>{!orders.length && <p>No transactions yet.</p>}</>}
     {tab === "reports" && !report && !error && <p role="status">Loading sales report…</p>}
     {tab === "reports" && report && <Card><Card.Content>
       <h2>Sales by day</h2><p>{report.from} – {report.through} (UTC)</p>

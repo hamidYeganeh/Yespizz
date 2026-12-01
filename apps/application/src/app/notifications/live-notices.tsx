@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useFormatter, useLocale } from "next-intl";
 import { Button } from "@heroui/react";
 import { commerceApi } from "@/lib/commerce-client";
-import { orderStatusLabel } from "@/lib/order-status";
+import { orderStatusLabel } from "@repo/ui/order-status";
 import { Capacitor } from "@capacitor/core";
 import { confirmNativePushRegistration, disconnectNativePush, enableNativePush, hasNativePushRegistration } from "@/lib/native-push";
 

@@ -6,6 +6,7 @@
     "./styles/*": "./styles/*",
     "./street-tiles": "./src/street-tiles.ts",
     "./order-delivery-time": "./src/order-delivery-time.ts",
+    "./order-status": "./src/order-status.ts",
     "./*": "./src/*.tsx"
   },
   "scripts": {

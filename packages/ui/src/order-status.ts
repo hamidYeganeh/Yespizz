@@ -3,7 +3,7 @@ const labels: Readonly<Record<string, readonly [string, string]>> = {
   received: ["Order received", "Bestellung eingegangen"],
   accepted: ["Accepted", "Angenommen"],
   preparing: ["Preparing", "In Vorbereitung"],
-  ready: ["Ready", "Bereit"],
+  ready: ["Ready for pickup", "Abholbereit"],
   out_for_delivery: ["Out for delivery", "Unterwegs"],
   delivered: ["Delivered", "Zugestellt"],
   rejected: ["Declined", "Abgelehnt"],

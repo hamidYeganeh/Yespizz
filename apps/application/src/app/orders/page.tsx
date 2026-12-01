@@ -16,7 +16,7 @@ import { useProfileValue } from "../profile/profile-data";
 import { orderHref } from "./order-href";
 import { sampleOrders, type StoredOrder, type OrderStatus } from "./order-data";
 import { commerceApi } from "@/lib/commerce-client";
-import { orderStatusLabel } from "@/lib/order-status";
+import { orderStatusLabel } from "@repo/ui/order-status";
 import type { OnlineOrderData } from "./online-order";
 import "../home.css";
 import "./orders.css";

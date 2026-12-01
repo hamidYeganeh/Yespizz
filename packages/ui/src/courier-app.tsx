@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Navigation, Phone, Package, Route } from "lucide-react";
 import { ProgressRing } from "./courier-ring";
+import { orderStatusLabel } from "./order-status";
 type Job = ReturnType<typeof import("./couriers").jobs>[number];
 
 const german: Readonly<Record<string, string>> = {
@@ -16,7 +17,6 @@ const german: Readonly<Record<string, string>> = {
   "No assigned deliveries": "Keine zugewiesenen Lieferungen",
   "New orders will appear here when your restaurant dispatches them.": "Neue Bestellungen erscheinen hier, sobald dein Restaurant sie zuteilt.",
   "Awaiting pickup": "Wartet auf Abholung",
-  "Out for delivery": "Unterwegs",
   "Delivery destination": "Lieferziel",
   "Delivery notes": "Zustellhinweise",
   "Estimated delivery": "Voraussichtliche Zustellung",
@@ -57,6 +57,7 @@ export default function CourierApp(){
     setLanguage(saved === "de" || (!saved && navigator.language.startsWith("de")) ? "de" : "en");
   }, []);
   const t = (message: string) => language === "de" ? german[message] ?? message : message;
+  const deliveryStatus = (stage: Job["stage"]) => stage === "ready" ? t("Awaiting pickup") : orderStatusLabel(stage, language === "de");
   const [jobs,setJobs]=useState<Job[]|null>(null),[loading,setLoading]=useState(true);
   const [code,setCode]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false);
   const [route,setRoute]=useState(false),[selected,select]=useState("");
@@ -230,9 +231,9 @@ export default function CourierApp(){
     </section>}
     {loading?<p role="status">{t("Loading shift…")}</p>:!jobs?(connectionLost ? null : <form onSubmit={e=>{e.preventDefault();void act("login");}}><span className="courier-icon"><Package/></span><h1>{t("Start your shift")}</h1><label>{t("Restaurant shift code")}<input required autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} aria-invalid={error === "Invalid or expired code."} aria-describedby={error === "Invalid or expired code." ? "courier-action-error" : undefined} value={code} onChange={e=>{setCode(e.target.value);if(error === "Invalid or expired code.")setError("");}}/></label><button className="primary" disabled={busy}>{t("Activate shift")}</button></form>):<>
     <section className="courier-summary"><ProgressRing value={jobs.length} total={3}/><div><small>{t("Active shift")}</small><h1 ref={viewHeading} tabIndex={-1}>{route?t("Current route"):t("Active delivery")}</h1></div></section>
-    {!job?<article className="courier-empty"><span className="courier-icon"><Package/></span><h2>{t("No assigned deliveries")}</h2><p>{t("New orders will appear here when your restaurant dispatches them.")}</p></article>:route?<section>{jobs.map((o,i)=><button className="courier-stop" key={o.reference} onClick={()=>{select(o.reference);setLocationStatus("");showRoute(false);}}><b>{i+1}</b><span>{o.address.line}<small>{o.stage==="ready"?t("Awaiting pickup"):t("Out for delivery")}</small></span></button>)}</section>:<>
+    {!job?<article className="courier-empty"><span className="courier-icon"><Package/></span><h2>{t("No assigned deliveries")}</h2><p>{t("New orders will appear here when your restaurant dispatches them.")}</p></article>:route?<section>{jobs.map((o,i)=><button className="courier-stop" key={o.reference} onClick={()=>{select(o.reference);setLocationStatus("");showRoute(false);}}><b>{i+1}</b><span>{o.address.line}<small>{deliveryStatus(o.stage)}</small></span></button>)}</section>:<>
     <article>
-      <small role="status">{job.stage === "ready" ? t("Awaiting pickup") : t("Out for delivery")}</small>
+      <small role="status">{deliveryStatus(job.stage)}</small>
       <h2>{address}</h2>
       <small>{job.reference} · {new Intl.NumberFormat(language === "de" ? "de-AT" : "en-AT", { style: "currency", currency: job.currency }).format(job.total / 100)}</small>
       {job.deliveryEstimate && <p>{t("Estimated delivery")}{" "}
