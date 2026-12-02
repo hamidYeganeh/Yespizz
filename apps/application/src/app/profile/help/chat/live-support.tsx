@@ -36,7 +36,8 @@ export function LiveSupport() {
       const requestRevision = revision.current;
       try {
         const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)]);
-        const items = await commerceApi<Ticket[]>("support/tickets", "GET", undefined, signal);
+        const path = reference ? `support/tickets?order=${encodeURIComponent(reference)}` : "support/tickets";
+        const items = await commerceApi<Ticket[]>(path, "GET", undefined, signal);
         if (!Array.isArray(items)) throw new Error("Invalid ticket list.");
         if (!lifetime.signal.aborted && requestRevision === revision.current) {
           setTickets(items);
@@ -56,7 +57,7 @@ export function LiveSupport() {
       clearInterval(interval);
       window.removeEventListener("online", load);
     };
-  }, [loadAttempt]);
+  }, [loadAttempt, reference]);
 
   async function send() {
     if (busy || (!text.trim() && !file)) return;

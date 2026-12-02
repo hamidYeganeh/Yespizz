@@ -299,7 +299,8 @@ async function handle(request: Request, path: string[]) {
       return supportFile(action, { scope });
     }
     if (!shopper && !guest) return [];
-    if (method === "GET") return action ? ticketFor(action, scope) : ticketsFor(scope);
+    if (method === "GET") return action ? ticketFor(action, scope)
+      : ticketsFor(scope, undefined, inputText(url.searchParams.get("order"), 60) || undefined);
     if (method === "POST") {
       sameOrigin(request);
       const isForm = request.headers.get("content-type")?.startsWith("multipart/form-data");

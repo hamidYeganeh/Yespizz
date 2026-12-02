@@ -228,7 +228,12 @@ await courier("/api/courier", "POST", { action: "logout" });
 
 const supportPath = application + "/support/tickets";
 const ticket = await customer(supportPath, "POST", { reference, text: "Please confirm this delivery." });
+const generalTicket = await customer(supportPath, "POST", { text: "General question." });
 assert.equal(ticket.reference, reference);
+const scopedSupportPath = `${supportPath}?order=${encodeURIComponent(reference)}`;
+assert.deepEqual((await customer(scopedSupportPath)).map(item => item.id), [ticket.id]);
+assert.deepEqual(await otherCustomer(scopedSupportPath), []);
+assert.ok((await customer(supportPath)).some(item => item.id === generalTicket.id));
 assert.ok((await admin("/api/v1/admin/support")).some(item => item.id === ticket.id && item.reference === reference));
 assert.ok(!(await otherCustomer(supportPath)).some(item => item.id === ticket.id));
 await assert.rejects(otherCustomer(supportPath, "POST", { reference, text: "Order belongs to another account." }), /HTTP 404/);

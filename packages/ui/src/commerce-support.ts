@@ -12,10 +12,11 @@ function getTicket(db: DatabaseSync, id: string) {
 }
 function safe(ticket: Ticket) { const { scope, ...value } = ticket; return value; }
 
-export function ticketsFor(scope?: string, owner?: string) {
+export function ticketsFor(scope?: string, owner?: string, reference?: string) {
   return withCommerce(db => db.prepare(`SELECT id,data FROM commerce_records WHERE scope='admin' AND collection='support'
-    AND (? IS NULL OR json_extract(data,'$.scope')=?) AND (? IS NULL OR json_extract(data,'$.owner')=?)`)
-    .all(scope ?? null, scope ?? null, owner ?? null, owner ?? null)
+    AND ($scope IS NULL OR json_extract(data,'$.scope')=$scope) AND ($owner IS NULL OR json_extract(data,'$.owner')=$owner)
+    AND ($reference IS NULL OR json_extract(data,'$.reference')=$reference)`)
+    .all({ $scope: scope ?? null, $owner: owner ?? null, $reference: reference ?? null })
     .map(row => safe({ ...JSON.parse(String(row.data)), id: row.id } as Ticket)));
 }
 
