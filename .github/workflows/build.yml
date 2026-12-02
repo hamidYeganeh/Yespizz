@@ -232,11 +232,19 @@ jobs:
           grep -E 'android:scheme\([^)]*\)="com\.yespiz\.application"' <<< "$manifest"
           grep -E 'android:host\([^)]*\)="payment"' <<< "$manifest"
           grep -E 'android:path\([^)]*\)="/return"' <<< "$manifest"
+      - name: Verify APK signature and record checksum
+        working-directory: apps/${{ matrix.app }}/android/app/build/outputs/apk/debug
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose app-debug.apk
+          sha256sum app-debug.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch'
         with:
-          name: pilot-${{ matrix.app }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: apps/${{ matrix.app }}/android/app/build/outputs/apk/debug/app-debug.apk
+          name: pilot-${{ matrix.app }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            apps/${{ matrix.app }}/android/app/build/outputs/apk/debug/app-debug.apk
+            apps/${{ matrix.app }}/android/app/build/outputs/apk/debug/SHA256SUMS
           if-no-files-found: error
       - name: Build signed customer bundle
         if: github.event_name == 'workflow_dispatch' && inputs.signed_customer_bundle && matrix.app == 'application'

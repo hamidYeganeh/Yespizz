@@ -105,6 +105,8 @@ After switching, restart `yespizz@api.service` first and run `node /opt/yespizz/
 
 CI runs `node scripts/demo.mjs --verify --verify-built` after the staging build. This runs the production build output with fresh loopback-only demo databases and simulated payments. The staging preflight rejects the built-verification flag.
 
+The manual workflow uploads separate customer and courier APK artifacts. Each artifact name includes the source commit and run attempt, and each archive contains the signed APK and its `SHA256SUMS` file. After extraction, run `sha256sum -c SHA256SUMS` from the directory containing the APK to confirm the file matches the build output.
+
 For a signed customer AAB, supply `android_version_code` and `android_version_name` in the manual workflow. Choose a version code higher than the last one uploaded. Set `ios_build_number` to the intended device build number. CI compares it with the number embedded in the unsigned iOS app. Apple signing and TestFlight upload are performed separately.
 
 On a Mac with Xcode, the distribution certificate and its provisioning profile, set `CAPACITOR_SERVER_URL` to the customer staging origin and `YESPIZZ_IOS_TEAM_ID` to the Apple Developer team ID. Run `sh deploy/archive-ios.sh <new-absolute-output-directory> <ExportOptions.plist> <build-number>` using that team's App Store Connect export options. The script archives the app, checks its signature, build number and embedded HTTPS origin, and exports to the output directory. Upload the signed build to TestFlight after verifying it on a device and obtaining the owner's release approval.
