@@ -20,13 +20,13 @@ test("order alerts retry, deduplicate, and report recovery", () => {
     };
   `)}`;
 
-  function verify(status, notifications, webhookStatus = 204) {
+  function verify(status, notifications, webhookStatus = 204, databasePath = database) {
     const monitor = fileURLToPath(new URL("./monitor-orders.mjs", import.meta.url));
     const result = spawnSync(process.execPath, ["--import", webhookFixture, monitor], {
       encoding: "utf8",
       env: {
         ...process.env,
-        ORDER_DATABASE_PATH: database,
+        ORDER_DATABASE_PATH: databasePath,
         STATE_DIRECTORY: directory,
         ORDER_ALERT_WEBHOOK: "https://alerts.example.test/",
         TEST_WEBHOOK_STATUS: String(webhookStatus),
@@ -36,8 +36,10 @@ test("order alerts retry, deduplicate, and report recovery", () => {
     assert.equal(result.status, status, result.stderr);
     const delivered = result.stdout.split("\n")
       .filter(line => line.startsWith("webhook "))
-      .map(line => JSON.parse(line.slice("webhook ".length)).status);
-    assert.deepEqual(delivered, notifications);
+      .map(line => JSON.parse(line.slice("webhook ".length)));
+    assert.deepEqual(delivered.map(payload => payload.status), notifications);
+    assert.doesNotMatch(JSON.stringify(delivered), /test-order|replacement-order/);
+    return delivered;
   }
 
   try {
@@ -61,6 +63,11 @@ test("order alerts retry, deduplicate, and report recovery", () => {
     db.exec(`UPDATE commerce_orders SET data = '{"etaMinutes":30}'`);
     verify(1, ["attention"]);
     db.exec("UPDATE commerce_orders SET stage = 'delivered'");
+    verify(0, ["ok"]);
+    const unavailablePath = join(directory, "missing.sqlite");
+    const [failure] = verify(2, ["unavailable"], 204, unavailablePath);
+    assert.deepEqual(failure, { status: "unavailable", message: "Could not query ORDER_DATABASE_PATH." });
+    verify(2, [], 204, unavailablePath);
     verify(0, ["ok"]);
   } finally {
     db.close();
