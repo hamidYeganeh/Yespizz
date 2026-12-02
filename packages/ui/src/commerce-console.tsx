@@ -101,6 +101,11 @@ const orderGerman: Record<string, string> = {
   "Active orders": "Aktive Bestellungen",
   "No active orders.": "Keine aktiven Bestellungen.",
   "Try again": "Erneut versuchen",
+  "Could not refresh support tickets.": "Supportanfragen konnten nicht aktualisiert werden.",
+  "Loading support tickets…": "Supportanfragen werden geladen …",
+  "No support tickets for this order.": "Für diese Bestellung gibt es keine Supportanfragen.",
+  "No support tickets.": "Keine Supportanfragen vorhanden.",
+  "Show all tickets": "Alle Supportanfragen anzeigen",
   "Loading restaurant settings…": "Restauranteinstellungen werden geladen …",
   "Enter closures as YYYY-MM-DD dates.": "Gib gültige Schließtage im Format JJJJ-MM-TT ein.",
   "Enter opening periods such as 11:00–22:00.": "Gib Öffnungszeiten wie 11:00–22:00 ein.",
@@ -285,7 +290,7 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
   const [collection, chooseCollection] = useState(initialCollection && collections.includes(initialCollection) ? initialCollection : "delivery-zones");
   const [rows, setRows] = useState<Row[]>([]);
   const [tickets, setTickets] = useState<Row[]>([]);
-  const [ticketsLoaded, setTicketsLoaded] = useState(false);
+  const [ticketsStatus, setTicketsStatus] = useState<"loading" | "ready" | "error">("loading");
   const [editId, setEditId] = useState("");
   const [editor, setEditor] = useState("");
   const intakeRevision = useRef(0);
@@ -340,10 +345,17 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
   }, [api, applyOrders, role]);
   const suffix = role === "admin" && venue ? `?restaurant=${encodeURIComponent(venue)}` : "";
   const loadRows = useCallback(() => api<Row[]>(`${collection}${suffix}`).then(setRows).catch(failure), [api, collection, suffix]);
-  const loadSupport = useCallback(() => api<Row[]>("support").then(rows => {
-    setTickets(rows);
-    setTicketsLoaded(true);
-  }).catch(failure), [api]);
+  const loadSupport = useCallback(async () => {
+    setTicketsStatus("loading");
+    try {
+      const rows = await api<Row[]>("support", "GET", undefined, AbortSignal.timeout(8000));
+      if (!Array.isArray(rows)) throw new Error("Invalid ticket list.");
+      setTickets(rows);
+      setTicketsStatus("ready");
+    } catch {
+      setTicketsStatus("error");
+    }
+  }, [api]);
   const loadVenues = useCallback(async () => {
     setVenueStatus("loading");
     try {
@@ -807,10 +819,13 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
     </Card.Content></Card>}
     {tab === "support" && <Card><Card.Content>
       {supportReference && <p>Order {supportReference}{" "}
-        <Button size="sm" variant="ghost" onPress={() => setSupportReference("")}>Show all tickets</Button>
+        <Button size="sm" variant="ghost" onPress={() => setSupportReference("")}>{orderText("Show all tickets")}</Button>
       </p>}
-      {!ticketsLoaded && !error && <p role="status">Loading support tickets…</p>}
-      {ticketsLoaded && visibleTickets.length === 0 && <p role="status">{supportReference ? "No support tickets for this order." : "No support tickets."}</p>}
+      {ticketsStatus === "loading" && <p role="status">{orderText("Loading support tickets…")}</p>}
+      {ticketsStatus === "error" && <div role="alert">
+        {orderText("Could not refresh support tickets.")}{" "}<Button size="sm" variant="secondary" onPress={() => void loadSupport()}>{orderText("Try again")}</Button>
+      </div>}
+      {ticketsStatus === "ready" && visibleTickets.length === 0 && <p role="status">{orderText(supportReference ? "No support tickets for this order." : "No support tickets.")}</p>}
       <ul>{visibleTickets.map(row => <li key={row.id}><Button size="sm" variant="secondary" onPress={() => chooseTicket(row.id)}>{String(row.reference || row.id)} · {String(row.status)}</Button></li>)}</ul>
       {selectedTicket && <form key={ticket} onSubmit={event => {
         event.preventDefault(); const form = event.currentTarget; const data = new FormData(form);
