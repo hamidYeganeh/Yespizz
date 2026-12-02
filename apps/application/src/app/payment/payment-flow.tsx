@@ -343,40 +343,44 @@ export function PaymentFlow() {
   }, [online, resume, router]);
   useEffect(() => {
     if (!online) return;
-    let active = true;
-    commerceApi<typeof shops>("restaurants").then(data => {
-      if (!active) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
+    commerceApi<typeof shops>("restaurants", "GET", undefined, signal).then(data => {
+      if (controller.signal.aborted) return;
       setShops(data.filter(shop => shop.accepting));
       setShopsStatus("ready");
-    }).catch(() => { if (active) setShopsStatus("failed"); });
-    return () => { active = false; };
+    }).catch(() => { if (!controller.signal.aborted) setShopsStatus("failed"); });
+    return () => controller.abort();
   }, [online, shopsAttempt]);
   useEffect(() => {
     if (!owner || !postalCode || screen !== "delivery") return;
-    let active = true;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
     setSlots([]);
     setSlotStatus("loading");
-    commerceApi<string[]>(`restaurants/${encodeURIComponent(owner)}/delivery-slots?postalCode=${encodeURIComponent(postalCode)}`)
+    commerceApi<string[]>(`restaurants/${encodeURIComponent(owner)}/delivery-slots?postalCode=${encodeURIComponent(postalCode)}`, "GET", undefined, signal)
       .then(data => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setSlots(data);
         setSlotStatus("ready");
-      }).catch(() => { if (active) setSlotStatus("failed"); });
-    return () => { active = false; };
+      }).catch(() => { if (!controller.signal.aborted) setSlotStatus("failed"); });
+    return () => controller.abort();
   }, [owner, postalCode, screen, availabilityAttempt]);
   useEffect(() => {
     if (!deliveryKey) return;
-    let active = true;
-    commerceApi<{ minimum: number; fee: number; etaMinutes: number }>("delivery/availability", "POST", JSON.parse(deliveryKey))
-      .then(result => { if (active) setDeliveryCheck({ key: deliveryKey, result }); })
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
+    commerceApi<{ minimum: number; fee: number; etaMinutes: number }>("delivery/availability", "POST", JSON.parse(deliveryKey), signal)
+      .then(result => { if (!controller.signal.aborted) setDeliveryCheck({ key: deliveryKey, result }); })
       .catch(failure => {
-        if (active) setDeliveryCheck({ key: deliveryKey, result: {
+        if (!controller.signal.aborted) setDeliveryCheck({ key: deliveryKey, result: {
           error: failure instanceof CommerceRequestError && failure.code === "DELIVERY_TIME_UNAVAILABLE"
-            ? chooseDeliveryTime : failure instanceof Error ? failure.message : "Delivery could not be verified.",
+            ? chooseDeliveryTime : failure instanceof CommerceRequestError ? failure.message
+              : german ? "Lieferung konnte nicht geprüft werden. Versuche es erneut." : "Could not check delivery. Try again.",
         } });
       });
-    return () => { active = false; };
-  }, [deliveryKey, availabilityAttempt, chooseDeliveryTime]);
+    return () => controller.abort();
+  }, [deliveryKey, availabilityAttempt, chooseDeliveryTime, german]);
 
   useEffect(() => {
     if (!online) return;
