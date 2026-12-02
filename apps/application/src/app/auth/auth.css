@@ -82,6 +82,7 @@
 .auth-form { display: flex; flex: 1; flex-direction: column; gap: .75rem; }
 .auth-form > * { flex-shrink: 0; }
 .auth-form .input { width: 100%; height: 3.1rem; padding-inline: 1rem; border-radius: 999px; background: var(--surface-secondary); color: var(--field-foreground); box-shadow: none; }
+.auth-form .input::placeholder { color: var(--muted); opacity: 1; }
 .auth-form .text-field { display: grid; gap: .4rem; }
 .auth-form .label { padding-inline: .65rem; color: var(--muted); }
 .auth-alternative { align-self: center; color: var(--muted); font-size: .85rem; }
