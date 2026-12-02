@@ -34,21 +34,27 @@ function Pattern() {
 
 function PasswordInput({ label, current = false }: { label: string; current?: boolean }) {
   const [visible, setVisible] = useState(false);
+  const german = useLocale().startsWith("de");
+  const toggleLabel = german ? `${label} ${visible ? "ausblenden" : "anzeigen"}`
+    : `${visible ? "Hide" : "Show"} ${label.toLowerCase()}`;
   return <div className="auth-password-input">
-    <Input type={visible ? "text" : "password"} autoComplete={current ? "current-password" : "new-password"} placeholder={label} />
-    <Button type="button" variant="ghost" isIconOnly size="lg" aria-label={(visible ? "Hide " : "Show ") + label.toLowerCase()} onPress={() => setVisible(!visible)}>
+    <Input type={visible ? "text" : "password"} autoComplete={current ? "current-password" : "new-password"} />
+    <Button type="button" variant="ghost" isIconOnly size="lg" aria-label={toggleLabel} onPress={() => setVisible(!visible)}>
       {visible ? <EyeOff /> : <Eye />}
     </Button>
   </div>;
 }
 
 function PasswordStep({ finish, busy, children, ready = true }: { children?: React.ReactNode; ready?: boolean; finish: (password: string) => void; busy: boolean }) {
+  const german = useLocale().startsWith("de");
+  const passwordLabel = german ? "Passwort" : "Password";
+  const confirmationLabel = german ? "Passwort bestätigen" : "Confirm password";
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const rules = [
-    { label: "At least 8 characters", valid: password.length >= 8 },
-    { label: "Use uppercase and lowercase letters and numbers", valid: /[A-Z]/.test(password) && /[a-z]/.test(password) && /\d/.test(password) },
+    { label: german ? "Mindestens 8 Zeichen" : "At least 8 characters", valid: password.length >= 8 },
+    { label: german ? "Groß- und Kleinbuchstaben sowie Zahlen verwenden" : "Use uppercase and lowercase letters and numbers", valid: /[A-Z]/.test(password) && /[a-z]/.test(password) && /\d/.test(password) },
   ];
   return <form className="auth-form" onSubmit={event => {
     event.preventDefault();
@@ -58,16 +64,16 @@ function PasswordStep({ finish, busy, children, ready = true }: { children?: Rea
 
     {children}
     <TextField isRequired value={password} onChange={setPassword}>
-      <Label>Password</Label><PasswordInput label="Password" />
+      <Label>{passwordLabel}</Label><PasswordInput label={passwordLabel} />
     </TextField>
     <TextField isRequired value={confirm} onChange={setConfirm}>
-      <Label>Password Confirm</Label><PasswordInput label="Password Confirm" />
+      <Label>{confirmationLabel}</Label><PasswordInput label={confirmationLabel} />
     </TextField>
     <ul className="auth-rules">{rules.map(({ label, valid }) => <li key={label} data-valid={valid}>
-      {valid ? <Check aria-label="Met" /> : <X aria-label="Unmet" />}{label}
+      {valid ? <Check aria-label={german ? "Erfüllt" : "Met"} /> : <X aria-label={german ? "Nicht erfüllt" : "Unmet"} />}{label}
     </li>)}</ul>
-    {submitted && (confirm !== password || rules.some(rule => !rule.valid)) && <p role="alert">Check the password requirements and make sure both passwords match.</p>}
-    <footer><Button isPending={busy} isDisabled={!ready || !rules.every(rule => rule.valid) || confirm !== password} type="submit" className="auth-primary">Next</Button></footer>
+    {submitted && (confirm !== password || rules.some(rule => !rule.valid)) && <p role="alert">{german ? "Prüfe die Passwortanforderungen und stelle sicher, dass beide Passwörter übereinstimmen." : "Check the password requirements and make sure both passwords match."}</p>}
+    <footer><Button isPending={busy} isDisabled={!ready || !rules.every(rule => rule.valid) || confirm !== password} type="submit" className="auth-primary">{german ? "Weiter" : "Next"}</Button></footer>
   </form>;
 }
 
@@ -204,8 +210,8 @@ export default function AuthFlow({ oauthFailed = false, initialStep = "welcome" 
       </section>}
       {content && <section className="auth-screen auth-register" data-step={step}>
         <header className="auth-step-nav">
-          <Button isDisabled={busy} isIconOnly size="lg" variant="outline" aria-label="Go back" onPress={() => move((step === "email" || step === "signin") ? "methods" : (step === "reset" || (step === "verify" && recovering)) ? "forgot" : step === "forgot" ? "signin" : "email", true)}><ChevronLeft /></Button>
-          {step === "phone" && <Button variant="secondary" isDisabled={busy} onPress={() => move("password")}>Skip</Button>}
+          <Button isDisabled={busy} isIconOnly size="lg" variant="outline" aria-label={german ? "Zurück" : "Go back"} onPress={() => move((step === "email" || step === "signin") ? "methods" : (step === "reset" || (step === "verify" && recovering)) ? "forgot" : step === "forgot" ? "signin" : "email", true)}><ChevronLeft /></Button>
+          {step === "phone" && <Button variant="secondary" isDisabled={busy} onPress={() => move("password")}>{german ? "Überspringen" : "Skip"}</Button>}
         </header>
         <div className="auth-intro">
           <span className="auth-step-icon"><content.icon aria-hidden="true" /></span>
@@ -254,14 +260,16 @@ export default function AuthFlow({ oauthFailed = false, initialStep = "welcome" 
           });
         }}>
           {(step === "email" || step === "signin" || step === "forgot") && <>
-            <TextField type="email" aria-label={german ? "E-Mail-Adresse" : "Email address"} isReadOnly={busy} isRequired value={email} onChange={setEmail}>
-              <Input autoFocus autoComplete="email" placeholder={german ? "E-Mail-Adresse" : "Email address"} />
+            <TextField type="email" isReadOnly={busy} isRequired value={email} onChange={setEmail}>
+              <Label>{german ? "E-Mail-Adresse" : "Email address"}</Label>
+              <Input autoFocus autoComplete="email" />
             </TextField>
-            {step === "signin" && <TextField aria-label="Password" isRequired value={loginPassword} onChange={setLoginPassword}>
-              <PasswordInput label="Password" current />
+            {step === "signin" && <TextField isRequired value={loginPassword} onChange={setLoginPassword}>
+              <Label>{german ? "Passwort" : "Password"}</Label>
+              <PasswordInput label={german ? "Passwort" : "Password"} current />
             </TextField>}
             {step === "signin" && <Button variant="ghost" onPress={() => move("forgot")}>{german ? "Passwort vergessen?" : "Forgot password?"}</Button>}
-            {step !== "forgot" && <><div className="auth-method-separator"><Separator aria-hidden="true" /><span>or</span><Separator aria-hidden="true" /></div>
+            {step !== "forgot" && <><div className="auth-method-separator"><Separator aria-hidden="true" /><span>{german ? "oder" : "or"}</span><Separator aria-hidden="true" /></div>
             <Button className="auth-alternative" variant="ghost" isDisabled={busy} onPress={() => { setLoginPassword(""); move(step === "email" ? "signin" : "email"); }}>
               {step === "email" ? (german ? "Mit Passwort anmelden" : "Sign in with a password") : (german ? "E-Mail-Code verwenden" : "Use an email code")}
             </Button></>}
@@ -270,7 +278,8 @@ export default function AuthFlow({ oauthFailed = false, initialStep = "welcome" 
             <OneTimeCode code={code} onChange={setCode} phase={phase} disabled={busy} german={german} onComplete={form => form.requestSubmit()} />
             <Button variant="ghost" className="auth-alternative" isDisabled={busy} onPress={issueCode}>{german ? "Code erneut senden" : "Resend code"}</Button>
           </>}
-          {step === "phone" && <TextField aria-label={german ? "Telefonnummer mit Ländervorwahl" : "Phone number including country code"} type="tel" isRequired value={phone} onChange={setPhone}>
+          {step === "phone" && <TextField type="tel" isRequired value={phone} onChange={setPhone}>
+            <Label>{german ? "Telefonnummer mit Ländervorwahl" : "Phone number including country code"}</Label>
             <Input autoFocus autoComplete="tel" placeholder="+43 660 1234567" />
           </TextField>}
           
