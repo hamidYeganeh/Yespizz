@@ -23,10 +23,14 @@ if (role === "--all" || role === "--caddy") {
     throw new Error("Each role needs distinct host and public domains, with no overlap between the two sets.");
   }
   if (role === "--caddy") {
+    if (publicTarget && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(publicTarget)) {
+      throw new Error("Use the full Git commit SHA for the Caddy release header.");
+    }
+    const release = publicTarget ?? "{$YESPIZZ_RELEASE_ID:unknown}";
     const ports = { application: 7031, admin: 7032, business: 7033, courier: 7034 };
     const sites = mappings.map(({ name, host, public: external }) => {
       return `${host.hostname} {
-  header X-Yespizz-Release {$YESPIZZ_RELEASE_ID:unknown}
+  header X-Yespizz-Release ${release}
   reverse_proxy 127.0.0.1:${ports[name]} {
     header_up Host ${external.hostname}
     header_up X-Forwarded-Host ${external.hostname}

@@ -91,9 +91,9 @@ While the pilot order is out for delivery, share location from the assigned devi
 
 To validate all four Vercel mappings together, use `node scripts/vercel-front-door.mjs --all mapping.json`. Provide four JSON keys, `application`, `admin`, `business` and `courier`, each with `host` and `public` HTTPS origins. The output maps each role to its Vercel configuration. Save each config in its corresponding front-door project.
 
-Use `node scripts/vercel-front-door.mjs --caddy mapping.json` with that same mapping to generate the host Caddy configuration. Validate the output on the staging host before reloading Caddy.
+Use `node scripts/vercel-front-door.mjs --caddy mapping.json <release-sha>` with that same mapping to generate the host Caddy configuration. Use the full deployed commit SHA. Validate the output on the staging host before reloading Caddy.
 
-Set `YESPIZZ_RELEASE_ID` in the Caddy service environment to the deployed commit SHA and reload its configuration after changing releases. Set `PILOT_EXPECTED_RELEASE` to that SHA when running the public smoke check to verify that all four domains reach the proxy configured for the intended release. Repeat with the prior SHA during rollback rehearsal.
+Regenerate and reload the Caddy configuration after switching releases. Set `PILOT_EXPECTED_RELEASE` to the same SHA when running the public smoke check to verify that all four domains reach the proxy configured for the intended release. Repeat with the prior SHA during rollback rehearsal.
 
 During each host build, write the checked-out commit SHA followed by a newline to `.release-id` at the root of that release directory. The launcher reads it on process start. With `PILOT_EXPECTED_RELEASE` set, the smoke check requires the customer health response to report that SHA in its JSON as well as in the proxy header.
 
