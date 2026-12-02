@@ -855,6 +855,9 @@ export function PaymentFlow() {
                   <Button size="sm" variant="secondary" onPress={() => show("delivery", true)}>
                     {german ? "Lieferung bearbeiten" : "Edit delivery"}
                   </Button>
+                  {!currentQuote && <p role="status">{german
+                    ? "Prüfe den Preis, um den Gesamtbetrag inklusive Liefergebühr zu sehen."
+                    : "Review the price to see the total including delivery."}</p>}
                   {currentQuote && <>
                     <ul>{currentQuote.lines.map((line, index) => <li key={`${line.id}-${index}`}>
                       <strong>{line.quantity} × {line.name}</strong>{" · "}{currency.format(line.quantity * line.unitPrice / 100)}
@@ -979,7 +982,7 @@ export function PaymentFlow() {
               ) : (
                 <>
                   <div>
-                    <small>{dish("total")}</small>
+                    <small>{online && !currentQuote ? (german ? "Geschätzter Warenkorbwert" : "Estimated basket amount") : dish("total")}</small>
                     <strong>{money(currentQuote ? currentQuote.total / 100 : total, subtotal)}</strong>
                   </div>
                   <Button isDisabled={pending || ((hasUnavailableItems || basketOverLimit) ? screen === "items" : screen === "delivery" && (!address || (online && (unavailableSlot || !deliveryResult || "error" in deliveryResult || !shops.find(shop => shop.owner === owner)?.paymentsAvailable))))} data-own-sound={screen === "payment" ? "" : undefined} onPress={advance}>
