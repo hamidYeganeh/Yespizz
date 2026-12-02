@@ -129,6 +129,7 @@ export function PaymentFlow() {
   const locale = useLocale();
   const german = locale.startsWith("de");
   const online = process.env.NEXT_PUBLIC_YESPIZ_OFFLINE !== "1";
+  const [disconnected, setDisconnected] = useState(false);
   useCartSync(online);
   const currency = new Intl.NumberFormat(locale, {
     style: "currency",
@@ -377,8 +378,29 @@ export function PaymentFlow() {
     return () => { active = false; };
   }, [deliveryKey, availabilityAttempt, chooseDeliveryTime]);
 
+  useEffect(() => {
+    if (!online) return;
+    const disconnect = () => setDisconnected(true);
+    const reconnect = () => {
+      setDisconnected(false);
+      setShopsAttempt(attempt => attempt + 1);
+      setAvailabilityAttempt(attempt => attempt + 1);
+    };
+    if (!navigator.onLine) disconnect();
+    window.addEventListener("offline", disconnect);
+    window.addEventListener("online", reconnect);
+    return () => {
+      window.removeEventListener("offline", disconnect);
+      window.removeEventListener("online", reconnect);
+    };
+  }, [online]);
+
   async function handleOnline(work: () => Promise<void>) {
     if (inFlight.current) return;
+    if (online && !navigator.onLine) {
+      setDisconnected(true);
+      return;
+    }
     inFlight.current = true;
     setPending(true);
     setError("");
@@ -543,6 +565,9 @@ export function PaymentFlow() {
   return (
     <PageTransition pageKey={screen} effect="slide">
       <main className="checkout">
+        {disconnected && <p role="status">{german
+          ? "Keine Internetverbindung. Dein Warenkorb bleibt gespeichert. Verbinde dich erneut, um fortzufahren."
+          : "You’re offline. Your basket is saved. Reconnect to continue."}</p>}
         {error && !(screen === "delivery" && unavailableSlot && error === chooseDeliveryTime) && <p role="alert">{error}</p>}
         {resume && <Card className="checkout-card">
           {returnedWithoutPayment && <OpenPaymentApp reference={resume} outcome="cancelled" german={german} />}
@@ -551,7 +576,7 @@ export function PaymentFlow() {
               : "You left the payment page. Check your order status or resume payment.")
             : (german ? "Prüfe den Status deiner Bestellung oder setze die Zahlung fort."
               : "Check your order status or resume payment.")}</p>
-          <Button onPress={() => void handleOnline(() => pay(resume))} isDisabled={pending}>{german ? "Zahlung fortsetzen" : "Resume payment"}</Button>
+          <Button onPress={() => void handleOnline(() => pay(resume))} isDisabled={pending || disconnected}>{german ? "Zahlung fortsetzen" : "Resume payment"}</Button>
           <ButtonLink href={`/orders/${encodeURIComponent(resume)}`}>{german ? "Bestellstatus prüfen" : "Check order status"}</ButtonLink>
           <Button variant="outline" onPress={dismissPaymentResume}>{german ? "Schließen" : "Dismiss"}</Button>
         </Card>}
