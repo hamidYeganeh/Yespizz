@@ -50,9 +50,10 @@ if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
   echo 'Expected one exported iOS package.' >&2
   exit 78
 fi
+ipa=$1
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-ditto -x -k "$1" "$scratch"
+ditto -x -k "$ipa" "$scratch"
 set -- "$scratch/Payload/"*.app
 if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
   echo 'Expected one application in the exported iOS package.' >&2
@@ -60,6 +61,10 @@ if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
 fi
 check_app_identity "$1"
 codesign -d --entitlements - "$1" > "$scratch/entitlements.plist"
+if [ "$(/usr/libexec/PlistBuddy -c 'Print :get-task-allow' "$scratch/entitlements.plist" 2>/dev/null || true)" = true ]; then
+  echo 'The exported app must disable debugging for TestFlight.' >&2
+  exit 78
+fi
 if [ "$(/usr/libexec/PlistBuddy -c 'Print :aps-environment' "$scratch/entitlements.plist")" != production ]; then
   echo 'The exported app must use the production APNs entitlement for TestFlight.' >&2
   exit 78
@@ -67,3 +72,4 @@ fi
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$1/Info.plist")" = "$build_number"
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' "$1/Info.plist")" = com.yespiz.application
 node scripts/check-native-package.mjs < "$1/capacitor.config.json"
+(cd "$output/export" && shasum -a 256 "./$(basename "$ipa")" > SHA256SUMS)
