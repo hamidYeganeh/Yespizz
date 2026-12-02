@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button, Card, Input } from "@heroui/react";
 import { useLocale } from "next-intl";
@@ -19,15 +19,41 @@ export function LiveSupport() {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [ticketStatus, setTicketStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [loadAttempt, retryLoad] = useState(0);
+  const revision = useRef(0);
   const german = useLocale().startsWith("de");
   const active = tickets.find(ticket => ticket.id === selected) ?? tickets.find(ticket => reference && ticket.reference === reference);
   useEffect(() => {
-    let current = true;
-    const load = () => commerceApi<Ticket[]>("support/tickets").then(items => { if (current) setTickets(items); }).catch(() => {});
+    const lifetime = new AbortController();
+    let loading = false;
+    async function load() {
+      if (loading) return;
+      loading = true;
+      const requestRevision = revision.current;
+      try {
+        const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)]);
+        const items = await commerceApi<Ticket[]>("support/tickets", "GET", undefined, signal);
+        if (!Array.isArray(items)) throw new Error("Invalid ticket list.");
+        if (!lifetime.signal.aborted && requestRevision === revision.current) {
+          setTickets(items);
+          setTicketStatus("ready");
+        }
+      } catch {
+        if (!lifetime.signal.aborted && requestRevision === revision.current) setTicketStatus("error");
+      } finally {
+        loading = false;
+      }
+    }
     void load();
     const interval = setInterval(load, 8000);
-    return () => { current = false; clearInterval(interval); };
-  }, []);
+    window.addEventListener("online", load);
+    return () => {
+      lifetime.abort();
+      clearInterval(interval);
+      window.removeEventListener("online", load);
+    };
+  }, [loadAttempt]);
 
   async function send() {
     if (busy || (!text.trim() && !file)) return;
@@ -43,13 +69,24 @@ export function LiveSupport() {
         if (!response.ok) throw new Error(result.error);
         ticket = result;
       } else ticket = await commerceApi<Ticket>(path, "POST", { reference, text, access });
+      revision.current++;
       setTickets(previous => [...previous.filter(item => item.id !== ticket.id), ticket]);
+      setTicketStatus("ready");
       select(ticket.id); setText(""); setFile(null);
     } catch (failure) { setError(failure instanceof Error ? failure.message : "Could not send your message."); }
     finally { setBusy(false); }
   }
 
   return <>
+    {ticketStatus === "loading" && <p role="status">{german ? "Anfragen werden geladen …" : "Loading conversations…"}</p>}
+    {ticketStatus === "error" && <div role="alert">
+      {german ? "Anfragen konnten nicht geladen werden." : "Could not load conversations."}{" "}
+      <Button size="sm" variant="secondary" onPress={() => {
+        setTicketStatus("loading");
+        retryLoad(attempt => attempt + 1);
+      }}>{german ? "Erneut versuchen" : "Try again"}</Button>
+    </div>}
+    {ticketStatus === "ready" && !tickets.length && <p role="status">{german ? "Noch keine Anfragen." : "No conversations yet."}</p>}
     {tickets.length > 0 && <label>{german ? "Anfragen" : "Conversations"} <select value={active?.id ?? ""} onChange={event => select(event.target.value)}>
       <option value="">{german ? "Neue Anfrage" : "New conversation"}</option>
       {tickets.map(ticket => <option key={ticket.id} value={ticket.id}>{ticket.reference || ticket.id.slice(0, 8)} · {ticket.status}</option>)}
