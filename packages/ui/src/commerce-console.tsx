@@ -190,6 +190,7 @@ const orderGerman: Record<string, string> = {
   "Waiting for restaurant for at least 5 minutes": "Wartet seit mindestens fünf Minuten auf das Restaurant",
   "Delivery overdue": "Lieferung überfällig",
   "Pause incoming orders": "Bestellannahme pausieren",
+  "Could not confirm the change. Check the current order intake status before trying again.": "Die Änderung konnte nicht bestätigt werden. Prüfe den aktuellen Status der Bestellannahme, bevor du es erneut versuchst.",
   "Resume incoming orders": "Bestellannahme fortsetzen",
   "Accepting orders": "Bestellannahme aktiv",
   "Order intake paused": "Bestellannahme pausiert",
@@ -574,9 +575,18 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
       {(tab === "orders" || tab === "restaurant") && role === "business" && (owner || staffRole === "manager") && settings && <div>
         <p role="status">{orderText(settings.accepting ? "Accepting orders" : "Order intake paused")}</p>
         <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void run(async () => {
-          const updated = await api<typeof blank>("restaurant", "PATCH", { accepting: !settings.accepting });
           intakeRevision.current++;
-          setSettings({ ...blank, ...updated });
+          try {
+            const updated = await api<typeof blank>("restaurant", "PATCH", { accepting: !settings.accepting }, AbortSignal.timeout(8000));
+            setSettings({ ...blank, ...updated });
+          } catch (cause) {
+            if (!(cause instanceof DOMException) || cause.name !== "TimeoutError") throw cause;
+            const current = await api<typeof blank>("restaurant", "GET", undefined, AbortSignal.timeout(8000)).catch(() => null);
+            if (current) setSettings({ ...blank, ...current });
+            if (current?.accepting !== !settings.accepting) {
+              throw new Error("Could not confirm the change. Check the current order intake status before trying again.");
+            }
+          }
         }, false)}>{orderText(settings.accepting ? "Pause incoming orders" : "Resume incoming orders")}</Button>
       </div>}
       {staffRole !== "kitchen" && <a href="/dashboard/dispatch"><MapPin size={16}/> Delivery map</a>}</header>
@@ -743,8 +753,14 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
           <strong>{shop.name}</strong>{" "}<span role="status">{orderText(shop.accepting ? "Accepting orders" : "Orders paused")}</span>{" "}
           <Button size="sm" onPress={() => { setVenue(shop.owner); setTab("records"); }}>Manage records</Button>{" "}
           <Button size="sm" variant="secondary" isDisabled={busy || venueStatus !== "ready"} aria-label={`${action} · ${shop.name}`} onPress={() => void run(async () => {
-            const updated = await api<{ accepting: boolean }>(`restaurants/${encodeURIComponent(shop.owner)}`, "PATCH", { accepting: !shop.accepting });
-            setVenues(current => current.map(venue => venue.owner === shop.owner ? { ...venue, accepting: updated.accepting } : venue));
+            try {
+              const updated = await api<{ accepting: boolean }>(`restaurants/${encodeURIComponent(shop.owner)}`, "PATCH", { accepting: !shop.accepting }, AbortSignal.timeout(8000));
+              setVenues(current => current.map(venue => venue.owner === shop.owner ? { ...venue, accepting: updated.accepting } : venue));
+            } catch (cause) {
+              if (!(cause instanceof DOMException) || cause.name !== "TimeoutError") throw cause;
+              await loadVenues();
+              throw new Error("Could not confirm the change. Check the current order intake status before trying again.");
+            }
           })}>{action}</Button>
         </li>;
       })}</ul></div>}
