@@ -68,7 +68,7 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
     let loading = false;
     const offline = () => setError(current => current === "unavailable" ? current : "connection");
     async function load() {
-      if (loading) return;
+      if (loading || document.visibilityState !== "visible") return;
       if (!navigator.onLine) {
         offline();
         return;
@@ -115,11 +115,15 @@ export function OnlineOrder({ reference, cancel = false }: { reference: string; 
     }
     void load();
     const interval = setInterval(load, 7000);
+    document.addEventListener("visibilitychange", load);
+    window.addEventListener("pageshow", load);
     window.addEventListener("online", load);
     window.addEventListener("offline", offline);
     return () => {
       controller.abort();
       clearInterval(interval);
+      document.removeEventListener("visibilitychange", load);
+      window.removeEventListener("pageshow", load);
       window.removeEventListener("online", load);
       window.removeEventListener("offline", offline);
     };
