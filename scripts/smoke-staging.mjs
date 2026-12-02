@@ -4,6 +4,10 @@ import { publicHttpsOrigin } from "./public-https-origin.mjs";
 
 const anonymous = body => body === null;
 const setup = process.argv.includes("--setup");
+const intakePaused = process.argv.includes("--intake-paused");
+if (intakePaused && (setup || process.argv.includes("--delivery"))) {
+  throw new Error("Run --intake-paused separately after setting up Stripe Test and pausing all branches.");
+}
 const expectedRelease = process.env.PILOT_EXPECTED_RELEASE;
 if ((setup || expectedRelease) && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(expectedRelease ?? "")) {
   throw new Error("Set PILOT_EXPECTED_RELEASE to the deployed Git commit SHA before verifying a release.");
@@ -29,11 +33,11 @@ const checks = [
     (!expectedRelease || (body.release === expectedRelease && body.apiRelease === body.release))],
   [setup ? "Checkout disabled before provider setup" : "Stripe Test payment configuration", "BETTER_AUTH_URL", "/api/v1/integrations/payments", 200,
     body => body?.enabled === !setup && body.stripeTestMode === !setup],
-  [setup ? "Restaurant endpoint with checkout disabled" : "Connected checkout", "BETTER_AUTH_URL", "/api/v1/restaurants", 200, body =>
+  [setup ? "Restaurant endpoint with checkout disabled" : intakePaused ? "All branches paused" : "Connected checkout", "BETTER_AUTH_URL", "/api/v1/restaurants", 200, body =>
     Array.isArray(body) && body.length > 0 && body.every(shop => shop.demoPayment === false) &&
     (setup ? body.every(shop => shop.paymentsAvailable === false) :
-      body.some(shop => shop.accepting === true && shop.paymentsAvailable === true))],
-  ["Shared menu", "BETTER_AUTH_URL", "/api/v1/restaurants/yespizz/menu", 200, body => Array.isArray(body) && (setup || body.some(item => item.available))],
+      intakePaused ? body.every(shop => shop.accepting === false) : body.some(shop => shop.accepting === true && shop.paymentsAvailable === true))],
+  ["Shared menu", "BETTER_AUTH_URL", "/api/v1/restaurants/yespizz/menu", 200, body => Array.isArray(body) && (setup || intakePaused || body.some(item => item.available))],
   ["Admin entry", "ADMIN_AUTH_URL", "/", 200],
   ["Restaurant entry", "BUSINESS_AUTH_URL", "/", 307],
   ["Courier entry", "COURIER_PUBLIC_URL", "/", 200],
@@ -84,6 +88,13 @@ async function check([name, setting, path, expected, validate, headers]) {
     if (!type?.includes("text/html")) throw new Error("Expected an HTML page.");
   }
   return name;
+}
+
+if (intakePaused) {
+  const postcode = process.env.PILOT_DELIVERY_POSTCODE;
+  if (!/^[0-9]{4}$/.test(postcode ?? "")) throw new Error("Set PILOT_DELIVERY_POSTCODE to an approved postcode inside the delivery area.");
+  checks.push(["Previously available postcode blocked during intake pause", "BETTER_AUTH_URL",
+    "/api/v1/delivery/availability?postalCode=" + postcode, 200, body => body?.unavailable === true]);
 }
 
 if (process.argv.includes("--delivery")) {

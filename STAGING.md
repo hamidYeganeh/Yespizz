@@ -73,6 +73,8 @@ Add `--stream` to the session smoke command to check that the authenticated rest
 
 Add `--delivery` with `PILOT_DELIVERY_POSTCODE`, `PILOT_OUTSIDE_POSTCODE`, `PILOT_DELIVERY_MINIMUM_CENTS` and `PILOT_DELIVERY_FEE_CENTS` from the approved branch setup. Run during the test shift to verify that the public customer domain returns the approved amounts and the earliest available delivery, and that the outside postcode is unavailable.
 
+For the intake pause rehearsal, first pass `--delivery`, then pause all branches from the admin panel. Run the smoke check with `--intake-paused` and the same `PILOT_DELIVERY_POSTCODE` while Stripe Test stays configured. It checks that all public branch listings show intake paused and that the previously available postcode is unavailable. Restore the intended branch settings and repeat `--delivery`.
+
 For connected Android pilot APKs, run the Build and test workflow manually with the customer and courier staging HTTPS origins. Download the two pilot APK artifacts from that workflow run. Each artifact name includes its app, run ID and attempt. Install them on test devices and record the workflow run alongside the order reference.
 
 Enable the optional signed customer bundle when the Android upload key is available. Set repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. The workflow verifies the AAB signature and saves the signed artifact without submitting it to Google Play.
