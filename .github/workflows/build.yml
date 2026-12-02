@@ -188,6 +188,20 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Validate role-specific staging origins
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CUSTOMER_ORIGIN: ${{ inputs.customer_origin }}
+          COURIER_ORIGIN: ${{ inputs.courier_origin }}
+        run: |
+          node --input-type=module <<'JS'
+          import { publicHttpsOrigin } from './scripts/public-https-origin.mjs';
+          const customer = publicHttpsOrigin(process.env.CUSTOMER_ORIGIN);
+          const courier = publicHttpsOrigin(process.env.COURIER_ORIGIN);
+          if (customer.origin === courier.origin) {
+            throw new Error('Use separate customer and courier staging origins.');
+          }
+          JS
       - run: npm install --global npm@12.2.1
       - run: npm ci
       - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
