@@ -464,30 +464,37 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
         setOrdersUnavailable(true);
         setOrderConnection("unavailable");
       }
-      window.addEventListener("online", reconnect);
-      window.addEventListener("offline", disconnect);
-      window.addEventListener("focus", poll);
-      retryRestaurantOrders.current = async () => {
-        if (!live) connect();
-        await poll();
-      };
-      if (navigator.onLine) reconnect();
-      else disconnect();
-      const timer = setInterval(() => {
+      function refreshOrders() {
+        if (!navigator.onLine) return;
         if (stream && Date.now() - lastStreamEvent >= 15000) {
           live = false;
           setOrderConnection("connecting");
           connect();
         }
         void poll();
-      }, 10000);
+      }
+      function onVisibilityChange() {
+        if (document.visibilityState === "visible") refreshOrders();
+      }
+      window.addEventListener("online", reconnect);
+      window.addEventListener("offline", disconnect);
+      window.addEventListener("focus", refreshOrders);
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      retryRestaurantOrders.current = async () => {
+        if (!live) connect();
+        await poll();
+      };
+      if (navigator.onLine) reconnect();
+      else disconnect();
+      const timer = setInterval(refreshOrders, 10000);
       return () => {
         active = false;
         pollController?.abort();
         retryRestaurantOrders.current = null;
         window.removeEventListener("online", reconnect);
         window.removeEventListener("offline", disconnect);
-        window.removeEventListener("focus", poll);
+        window.removeEventListener("focus", refreshOrders);
+        document.removeEventListener("visibilitychange", onVisibilityChange);
         clearInterval(timer);
         stream?.close();
       };
