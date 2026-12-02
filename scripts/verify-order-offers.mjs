@@ -33,7 +33,7 @@ process.env.BUSINESS_DATABASE_PATH = join(directory, "business.sqlite");
 delete process.env.STRIPE_CONNECT_ENABLED;
 delete process.env.FCM_PRIVATE_KEY;
 delete process.env.APNS_PRIVATE_KEY;
-const { withCommerce, insertOrder, rankOffers, transition, saveOrder, findOrder, getRecord, writeRecord, ordersNeedingAttention } =
+const { withCommerce, insertOrder, rankOffers, transition, saveOrder, findOrder, getRecord, writeRecord, ordersNeedingAttention, publicOrder } =
   await import("../packages/ui/src/commerce-store.ts");
 const { staffCommerce } = await import("../packages/ui/src/commerce-staff.ts");
 const { activateShift, endShift, handoff, jobs, plan, shiftCode, updateCourierLocation } =
@@ -463,7 +463,12 @@ try {
   await handoff("beta", "rider", "stock", true);
   await assert.rejects(handoff("beta", "other-rider", "stock", true), { status: 409 });
   assert.equal(withCommerce(db => findOrder(db, "stock")).events.filter(event => event.stage === "delivered").length, 1);
-  assert.equal(withCommerce(db => findOrder(db, "stock")).stage, "delivered");
+  const completedDelivery = withCommerce(db => findOrder(db, "stock"));
+  assert.equal(completedDelivery.stage, "delivered");
+  assert.equal(completedDelivery.courierLocation, undefined);
+  const legacyLocation = { lat: 48.2, lng: 16.3, at: completedDelivery.date };
+  assert.equal(Object.hasOwn(publicOrder({ ...completedDelivery, courierLocation: legacyLocation }), "courierLocation"), false);
+  assert.deepEqual(publicOrder({ ...completedDelivery, stage: "out_for_delivery", courierLocation: legacyLocation }).courierLocation, legacyLocation);
   const receiptRecord = getRecord("system", "order-receipts", "payment");
   writeRecord("system", "order-receipts", "stock", receiptRecord);
   const adminOrder = await staffRequest(["orders", "stock"], "GET");

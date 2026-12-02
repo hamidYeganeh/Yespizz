@@ -240,6 +240,7 @@ assert.deepEqual(resolvedTicket.messages.map(({ by, text }) => [by, text]), [
 ]);
 for (const order of [await customer(application + orderPath + "/tracking"), await admin("/api/v1/admin" + orderPath)]) {
   assert.equal(order.stage, "delivered");
+  assert.equal(Object.hasOwn(order, "courierLocation"), false);
   assert.equal(order.events.filter(event => event.stage === "delivered").length, 1);
   assert.equal(order.total, quote.total);
 }

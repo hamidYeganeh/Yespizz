@@ -130,7 +130,8 @@ export function ordersNeedingAttention(now = Date.now()) {
 export function publicOrder(order: Order): PublicOrder {
   const { reference, owner, date, address, stage, paymentStatus, events, courierLocation, estimatedAt,
     lines, subtotal, discount, deliveryFee, tax, total, currency, scheduledAt, etaMinutes } = order;
-  return { reference, owner, date, address, stage, paymentStatus, events, courierLocation, estimatedAt,
+  return { reference, owner, date, address, stage, paymentStatus, events,
+    ...(stage === "out_for_delivery" && courierLocation && { courierLocation }), estimatedAt,
     lines: lines.map(line => ({ ...line, name: orderLineName(line.id, line.name) })), subtotal, discount, deliveryFee, tax, total, currency, scheduledAt, etaMinutes };
 }
 
@@ -169,6 +170,7 @@ export function transition(order: Order, stage: Stage, reason?: string) {
   if (order.stage === stage) return;
   if (!next[order.stage].includes(stage)) throw new CommerceError(409, "This order cannot move to that stage.");
   order.stage = stage;
+  if (stage === "delivered") delete order.courierLocation;
   order.events.push({ stage, at: new Date().toISOString(), ...(reason && { reason }) });
 }
 
