@@ -14,7 +14,7 @@ export function LiveSupport() {
   const reference = query.get("order") ?? "";
   const access = query.get("access") ?? "";
   const [tickets, setTickets] = useState<Ticket[]>([]);
-  const [selected, select] = useState("");
+  const [selected, select] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -23,7 +23,10 @@ export function LiveSupport() {
   const [loadAttempt, retryLoad] = useState(0);
   const revision = useRef(0);
   const german = useLocale().startsWith("de");
-  const active = tickets.find(ticket => ticket.id === selected) ?? tickets.find(ticket => reference && ticket.reference === reference);
+  const visibleTickets = reference ? tickets.filter(ticket => ticket.reference === reference) : tickets;
+  const active = selected === null
+    ? (reference ? visibleTickets[0] : undefined)
+    : visibleTickets.find(ticket => ticket.id === selected);
   useEffect(() => {
     const lifetime = new AbortController();
     let loading = false;
@@ -78,6 +81,7 @@ export function LiveSupport() {
   }
 
   return <>
+    {reference && <p>{german ? "Bestellnummer" : "Order number"} <bdi>{reference}</bdi></p>}
     {ticketStatus === "loading" && <p role="status">{german ? "Anfragen werden geladen …" : "Loading conversations…"}</p>}
     {ticketStatus === "error" && <div role="alert">
       {german ? "Anfragen konnten nicht geladen werden." : "Could not load conversations."}{" "}
@@ -86,10 +90,12 @@ export function LiveSupport() {
         retryLoad(attempt => attempt + 1);
       }}>{german ? "Erneut versuchen" : "Try again"}</Button>
     </div>}
-    {ticketStatus === "ready" && !tickets.length && <p role="status">{german ? "Noch keine Anfragen." : "No conversations yet."}</p>}
-    {tickets.length > 0 && <label>{german ? "Anfragen" : "Conversations"} <select value={active?.id ?? ""} onChange={event => select(event.target.value)}>
+    {ticketStatus === "ready" && !visibleTickets.length && <p role="status">{reference
+      ? (german ? "Noch keine Anfragen zu dieser Bestellung." : "No conversations for this order yet.")
+      : (german ? "Noch keine Anfragen." : "No conversations yet.")}</p>}
+    {visibleTickets.length > 0 && <label>{german ? "Anfragen" : "Conversations"} <select value={active?.id ?? ""} onChange={event => select(event.target.value)}>
       <option value="">{german ? "Neue Anfrage" : "New conversation"}</option>
-      {tickets.map(ticket => <option key={ticket.id} value={ticket.id}>{ticket.reference || ticket.id.slice(0, 8)} · {ticket.status}</option>)}
+      {visibleTickets.map(ticket => <option key={ticket.id} value={ticket.id}>{reference ? ticket.id.slice(0, 8) : ticket.reference || ticket.id.slice(0, 8)} · {ticket.status}</option>)}
     </select></label>}
     <div className="chat-log" role="log">{active?.messages.map((message, index) => <Card key={index} className={`chat-bubble ${message.by === "support" ? "incoming" : ""}`}><Card.Content>
       <p>{message.text}</p>{message.attachment && <a download={message.attachment.name} href={`/api/v1/support/attachments/${encodeURIComponent(message.attachment.id)}`}>{message.attachment.name}</a>}
