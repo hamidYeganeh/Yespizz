@@ -163,6 +163,7 @@ const orderGerman: Record<string, string> = {
   "Could not load restaurants.": "Restaurants konnten nicht geladen werden.",
   "No restaurants yet.": "Noch keine Restaurants vorhanden.",
   "Order number": "Bestellnummer",
+  "Order lookup timed out. Try again.": "Die Bestellsuche hat zu lange gedauert. Versuche es erneut.",
   "Find order": "Bestellung suchen",
   "Clear search": "Suche zurücksetzen",
   "Search result": "Suchergebnis",
@@ -300,7 +301,10 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
   const api = useCallback(async <T,>(path: string, method = "GET", data?: unknown, signal?: AbortSignal): Promise<T> => {
     const response = await fetch(`/api/v1/${role}/${path}`, { method, cache: "no-store", signal,
       ...(data !== undefined && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }) });
-    const value = await response.json().catch(() => null);
+    const value = await response.json().catch(() => {
+      if (signal?.aborted) throw signal.reason;
+      return null;
+    });
     if (!response.ok) throw new Error(value?.error ?? "The request failed.");
     return value;
   }, [role]);
@@ -598,7 +602,13 @@ export function CommerceConsole({ role, staffRole = "owner", initialTab, initial
       event.preventDefault();
       setFoundOrder(null);
       void run(async () => {
-        const result = await api<StaffOrder>(`orders/${encodeURIComponent(referenceQuery.trim())}`);
+        const reference = referenceQuery.trim();
+        const signal = AbortSignal.timeout(8000);
+        const result = await api<StaffOrder>(`orders/${encodeURIComponent(reference)}`, "GET", undefined, signal)
+          .catch(cause => {
+            if (signal.aborted) throw new Error("Order lookup timed out. Try again.");
+            throw cause;
+          });
         setFoundOrder(result);
         setSelectedStage("");
         setActive(result.reference);
