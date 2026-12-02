@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { Icon } from "@repo/icons";
 import { useRouter } from "next/navigation";
 import { Button, Card, Input } from "@heroui/react";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
@@ -49,20 +50,28 @@ export function DishOptions({ item, standalone, connectionFailed, retry, editing
   const staleOptions = (size && !item.sizes.some(option => option.id === size)) ||
     toppings.some(id => !item.addOns.some(option => option.id === id)) ||
     removed.some(ingredient => !item.removable.includes(ingredient));
-  return <Card className="checkout-card"><Card.Content>
+  return <>
     {standalone && <>
-      <Link href="/menu">{de ? "Speisekarte" : "Menu"}</Link>
-      <h1>{item.name ?? item.id}</h1>
-      {image && <Image className="dish-photo" src={image} width={280} height={280} sizes="(max-width: 544px) 80vw, 280px" loading="eager" alt="" />}
-      <p>{money(item.price)}</p>
-      {item.ingredients.length > 0 && <section>
+      <nav className="dish-toolbar">
+        <Link className="dish-back" href="/menu" aria-label={de ? "Speisekarte" : "Menu"}><Icon name="chevron-left" /></Link>
+      </nav>
+      <header className="dish-hero">
+        {image && <Image className="dish-photo" src={image} width={280} height={280} sizes="(max-width: 417px) 59vw, 246px" loading="eager" alt="" />}
+        <h1>{item.name ?? item.id}</h1>
+        <p className="dish-live-price">{money(item.price)}</p>
+      </header>
+      {item.ingredients.length > 0 && <section className="dish-ingredients">
         <h2>{menuText("ingredients")}</h2>
-        <ul>{item.ingredients.map(ingredient => {
+        <ul className="category-tiles" tabIndex={0} aria-label={menuText("ingredients")}>{item.ingredients.map(ingredient => {
           const key = translatedIngredients.get(ingredient);
-          return <li key={ingredient}>{key ? menuText(key) : ingredient}</li>;
+          return <li key={ingredient}>
+            {key && <Image src={`/menu/ingredients/${key}.webp`} width={48} height={48} alt="" />}
+            {key ? menuText(key) : ingredient}
+          </li>;
         })}</ul>
       </section>}
     </>}
+    <Card className={standalone ? "checkout-card dish-live-options" : "checkout-card"}><Card.Content>
     <p><strong>{de ? "Allergene" : "Allergens"}</strong>{" · "}
       {item.allergens.length ? item.allergens.join(", ") :
         (de ? "Keine Angaben verfügbar. Frage vor der Bestellung beim Restaurant nach." :
@@ -101,5 +110,6 @@ export function DishOptions({ item, standalone, connectionFailed, retry, editing
         {editing ? (de ? "Änderungen speichern" : "Save changes") : (de ? "In den Warenkorb" : "Add to basket")} · {money(price * Number(quantity || 1))}
       </Button>
     </form> : <p>{de ? "Derzeit nicht verfügbar" : "Currently unavailable"}</p>}
-  </Card.Content></Card>;
+    </Card.Content></Card>
+  </>;
 }

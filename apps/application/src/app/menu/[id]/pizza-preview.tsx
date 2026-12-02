@@ -7,9 +7,9 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import type { MenuItem } from "./catalog";
 
-export function PizzaPreview({ item, promo, previewToppings, children }: { item: MenuItem; promo: boolean; previewToppings: boolean; children: ReactNode }) {
+export function PizzaPreview({ item, image, ingredients = item.ingredients, promo, previewToppings, children }: { item: MenuItem; image?: string; ingredients?: readonly string[]; promo: boolean; previewToppings: boolean; children: ReactNode }) {
   const t = useTranslations("Application.menu");
-  const toppings = item.ingredients.filter(key => key !== "tomatoSauce" && key !== "pizzaDough");
+  const toppings = item.ingredients.filter(key => ingredients.includes(key) && key !== "tomatoSauce" && key !== "pizzaDough");
   const [selected, setSelected] = useState<string[]>([]);
   const stage = useRef<HTMLDivElement>(null);
   const flight = useRef<{ key: string; from: DOMRect } | null>(null);
@@ -31,7 +31,7 @@ export function PizzaPreview({ item, promo, previewToppings, children }: { item:
     <header className="dish-hero pizza-hero">
       <div aria-hidden="true" className="wordmark">{Array.from({ length: 6 }, (_, i) => <div key={i}>Yespiz Yespiz Yespiz Yespiz</div>)}</div>
       <div className="pizza-preview" ref={stage}>
-        <PageTransitionShared name={`dish-${item.id}-photo`} style={{display:"block"}}><Image priority className="dish-photo" src={item.image} width={246} height={246} alt={t(item.key)} /></PageTransitionShared>
+        <PageTransitionShared name={`dish-${item.id}-photo`} style={{display:"block"}}><Image priority className="dish-photo" src={image || item.image} width={246} height={246} alt={t(item.key)} /></PageTransitionShared>
         {toppings.map((key, i) => selected.includes(key) && [0, 1, 2].map((n) => {
           const angle = n * 2 * Math.PI / 3 + i * 1.1;
           return <Image key={key+n} data-piece={key} alt="" src={`/menu/ingredients/${key}.webp`} width={36} height={36}
