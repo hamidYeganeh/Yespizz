@@ -292,6 +292,10 @@ async function verifyOrder(sessions) {
       redirect: "error", headers: { Cookie: cookie }, signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok) throw new Error(`${label} returned HTTP ${response.status}.`);
+    if (expectedRelease && response.headers.get("x-yespizz-release") !== expectedRelease) {
+      await response.body?.cancel();
+      throw new Error(`${label} did not respond from the expected staging release.`);
+    }
     return response.json();
   }
   const orderPath = "/orders/" + reference;
@@ -313,6 +317,9 @@ async function verifyOrder(sessions) {
   for (const [index, order] of orders.entries()) {
     if (order?.reference !== reference || order.total !== total || order.currency !== "eur" || order.stage !== stage || (index < accounts.length && order.paymentStatus !== payment)) {
       throw new Error(`${accounts[index]?.[0] ?? "Courier"} did not return the expected order, stage, payment status and EUR total.`);
+    }
+    if (stage !== "out_for_delivery" && Object.hasOwn(order, "courierLocation")) {
+      throw new Error(`${accounts[index]?.[0] ?? "Courier"} exposed courier coordinates outside active delivery.`);
     }
   }
   if (unpaid) {
