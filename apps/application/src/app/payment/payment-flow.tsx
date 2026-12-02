@@ -418,6 +418,8 @@ export function PaymentFlow() {
   async function pay(reference: string) {
     const returnUrl = new URL(window.location.href);
     returnUrl.searchParams.set("resume", reference);
+    window.history.replaceState(window.history.state, "", returnUrl.pathname + returnUrl.search);
+    setResume(reference);
     if (!(await requireCheckoutSession(returnUrl.pathname + returnUrl.search))) return;
     const result = await commerceApi<{ url: string | null }>(`orders/${encodeURIComponent(reference)}/payment`, "POST", {}, AbortSignal.timeout(20_000));
     if (result?.url !== null && (typeof result?.url !== "string" || !result.url.trim())) {
@@ -432,8 +434,6 @@ export function PaymentFlow() {
     if (destination.origin === window.location.origin) {
       router.push(destination.pathname + destination.search);
     } else {
-      window.history.replaceState(window.history.state, "", returnUrl.pathname + returnUrl.search);
-      setResume(reference);
       window.location.assign(destination.href);
     }
   }
@@ -546,9 +546,11 @@ export function PaymentFlow() {
         {error && !(screen === "delivery" && unavailableSlot && error === chooseDeliveryTime) && <p role="alert">{error}</p>}
         {resume && <Card className="checkout-card">
           {returnedWithoutPayment && <OpenPaymentApp reference={resume} outcome="cancelled" german={german} />}
-          {returnedWithoutPayment && <p role="status">{german
-            ? "Du hast die Zahlungsseite verlassen. Prüfe den Bestellstatus oder setze die Zahlung fort."
-            : "You left the payment page. Check your order status or resume payment."}</p>}
+          <p role="status">{returnedWithoutPayment
+            ? (german ? "Du hast die Zahlungsseite verlassen. Prüfe den Bestellstatus oder setze die Zahlung fort."
+              : "You left the payment page. Check your order status or resume payment.")
+            : (german ? "Prüfe den Status deiner Bestellung oder setze die Zahlung fort."
+              : "Check your order status or resume payment.")}</p>
           <Button onPress={() => void handleOnline(() => pay(resume))} isDisabled={pending}>{german ? "Zahlung fortsetzen" : "Resume payment"}</Button>
           <ButtonLink href={`/orders/${encodeURIComponent(resume)}`}>{german ? "Bestellstatus prüfen" : "Check order status"}</ButtonLink>
           <Button variant="outline" onPress={dismissPaymentResume}>{german ? "Schließen" : "Dismiss"}</Button>
