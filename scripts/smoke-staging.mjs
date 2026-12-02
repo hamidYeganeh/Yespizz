@@ -387,11 +387,12 @@ async function verifyOrder(sessions) {
     console.log("PASS Customer and courier agree on the latest location update and routing status.");
   }
   let stripePaymentIntent;
-  if (process.argv.includes("--stripe-payment")) {
+  const stripeRefund = process.argv.includes("--stripe-refund");
+  if (process.argv.includes("--stripe-payment") || stripeRefund) {
     if (!["paid", "refunded"].includes(payment)) throw new Error("Use a paid or refunded checkpoint for --stripe-payment.");
     stripePaymentIntent = await verifyStripeCheckout(reference, total, false);
   }
-  if (process.argv.includes("--stripe-refund")) {
+  if (stripeRefund) {
     const id = process.env.PILOT_STRIPE_REFUND_ID;
     const key = process.env.PILOT_STRIPE_READ_KEY;
     if (payment !== "refunded" || !/^re_[a-z0-9]+$/i.test(id ?? "") || !/^rk_test_[a-z0-9]+$/i.test(key ?? "")) {
@@ -404,7 +405,7 @@ async function verifyOrder(sessions) {
     const refund = await response.json().catch(() => null);
     if (!response.ok || refund?.id !== id || refund.metadata?.reference !== reference ||
         refund.status !== "succeeded" || refund.amount !== total || refund.currency !== "eur" ||
-        (stripePaymentIntent && refund.payment_intent !== stripePaymentIntent)) {
+        refund.payment_intent !== stripePaymentIntent) {
       throw new Error(`Stripe Test refund did not match the order and EUR total (HTTP ${response.status}).`);
     }
     console.log("PASS Stripe Test refund matches the order and EUR total.");

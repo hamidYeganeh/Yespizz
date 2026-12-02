@@ -79,11 +79,9 @@ Enable the optional signed customer bundle when the Android upload key is availa
 
 For an order owned by the pilot restaurant that was cancelled or rejected after payment, use the corresponding stage and set `PILOT_ORDER_PAYMENT_STATUS` to `refund_pending` or `refunded` to match the checkpoint. Compare the original order total with the receipt and verify the refund amount separately in Stripe Test.
 
-At the refunded checkpoint, add `--stripe-refund` and provide `PILOT_STRIPE_REFUND_ID` and a restricted Stripe Test key with refund read permission as `PILOT_STRIPE_READ_KEY` in the runner environment. The smoke check retrieves the refund and checks the order reference, success status, currency and full amount.
-
 At a paid checkpoint, add `--stripe-payment` with `PILOT_STRIPE_CHECKOUT_SESSION_ID` and a restricted Stripe Test key with Checkout Session read permission as `PILOT_STRIPE_READ_KEY`. The smoke check compares the Stripe checkout with the order reference, payment status, currency, amount and both customer return URLs. Use a Checkout Session created by the release under test. On the actual APK, also follow both return paths and verify that the expected screen opens with the correct order.
 
-At a refunded checkpoint, run `--stripe-payment --stripe-refund` together with a key that can read both resources. This also verifies that the refund belongs to the original Checkout Session's PaymentIntent.
+At a refunded checkpoint, use `--stripe-refund` with `PILOT_STRIPE_REFUND_ID`, `PILOT_STRIPE_CHECKOUT_SESSION_ID`, and a restricted Stripe Test key that can read both resources as `PILOT_STRIPE_READ_KEY`. The check verifies the order reference, success status, currency, full amount, and that the refund belongs to the original Checkout Session's PaymentIntent.
 
 Install `deploy/yespizz-order-monitor.service` and `deploy/yespizz-order-monitor.timer` in the systemd unit directory. Run `systemctl daemon-reload` and `systemctl enable --now yespizz-order-monitor.timer`. Set `ORDER_ALERT_WEBHOOK` for order alerts. Forward service failures to the pilot on-call alert channel and verify receipt during the shift rehearsal. The unit logs grouped counts to the journal. Exit 1 means orders need attention and systemd records the run as successful. Exit 2 marks the service failed because the database query or alert delivery could not be confirmed.
 
