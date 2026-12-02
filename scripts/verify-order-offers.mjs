@@ -451,15 +451,24 @@ try {
     response.resolve(Response.json({ routes: [{ duration: 300 }] }));
     await assert.rejects(inFlight, { status: 409 });
     assert.deepEqual(withCommerce(db => findOrder(db, "stock")).courierLocation, recovered.courierLocation);
+
+    const newShift = activateShift(shiftCode("beta", "rider"));
+    const delayedRoute = Promise.withResolvers();
+    globalThis.fetch = () => delayedRoute.promise;
+    const duringDelivery = updateCourierLocation(newShift, "stock", 48.31, 16.41);
+    globalThis.fetch = routingFetch;
+    await Promise.all([
+      handoff("beta", "rider", "stock", true),
+      handoff("beta", "rider", "stock", true),
+    ]);
+    delayedRoute.resolve(Response.json({ routes: [{ duration: 300 }] }));
+    await assert.rejects(duringDelivery, { status: 409 });
+    assert.deepEqual(jobs("beta", "rider"), []);
   } finally {
     globalThis.fetch = routingFetch;
     if (routingOrigin === undefined) delete process.env.OSRM_API_URL;
     else process.env.OSRM_API_URL = routingOrigin;
   }
-  await Promise.all([
-    handoff("beta", "rider", "stock", true),
-    handoff("beta", "rider", "stock", true),
-  ]);
   await handoff("beta", "rider", "stock", true);
   await assert.rejects(handoff("beta", "other-rider", "stock", true), { status: 409 });
   assert.equal(withCommerce(db => findOrder(db, "stock")).events.filter(event => event.stage === "delivered").length, 1);
