@@ -34,6 +34,7 @@ const german: Readonly<Record<string, string>> = {
   "Courier": "Kurier",
   "Could not confirm this action. Check the delivery status before trying again.": "Diese Aktion konnte nicht bestätigt werden. Prüfe den Lieferstatus, bevor du es erneut versuchst.",
   "Connection unavailable.": "Verbindung nicht verfügbar.",
+  "Location sharing stopped. Reconnect and tap End shift again.": "Standortfreigabe beendet. Stelle die Verbindung wieder her und tippe erneut auf Schicht beenden.",
   "Trying to reconnect…": "Verbindung wird wiederhergestellt …",
   "Try again": "Erneut versuchen",
   "Location is unavailable on this device.": "Der Standort ist auf diesem Gerät nicht verfügbar.",
@@ -139,16 +140,17 @@ export default function CourierApp(){
   }, []);
   async function act(action:string,reference?:string){
     if (actionInFlight.current) return;
-    if (!navigator.onLine) {
-      setError("Connection unavailable.");
-      return;
-    }
-    actionInFlight.current = true;
-    if (action === "logout" || action === "deliver") {
+    const online = navigator.onLine;
+    if (action === "logout" || (action === "deliver" && online)) {
       setSharedReference(undefined);
       setMapReference(undefined);
       setLocationStatus("");
     }
+    if (!online) {
+      setError(action === "logout" ? "Location sharing stopped. Reconnect and tap End shift again." : "Connection unavailable.");
+      return;
+    }
+    actionInFlight.current = true;
     setBusy(true);setError("");
     try{
       const response=await fetch("/api/courier",{method:"POST",signal:AbortSignal.timeout(8000),headers:{"Content-Type":"application/json"},body:JSON.stringify({action,reference,code:code.trim()})}).catch(() => null);
